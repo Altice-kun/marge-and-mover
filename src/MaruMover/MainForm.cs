@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace MaruMover;
 
 internal sealed class MainForm : Form
@@ -12,13 +14,39 @@ internal sealed class MainForm : Form
     readonly ProgressBar bar=new(){Dock=DockStyle.Fill,Visible=false};
     readonly FileMergeService service=new();
     readonly Updater updater=new();
-    readonly Stack<List<OperationChange>> history=new();
+    readonly List<List<OperationChange>> history=new();
+    readonly string historyFile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MaruMover","undo-history.json");
+    static readonly JsonSerializerOptions JsonOptions=new(){WriteIndented=false};
 
     public MainForm()
     {
         Text="まとめるくんと移すくん"; Width=850; Height=680; MinimumSize=new Size(700,560); StartPosition=FormStartPosition.CenterScreen;
+        LoadHistory();
         Build(); run.Click+=async(_,_)=>await ExecuteAsync(); undo.Click+=(_,_)=>UndoLast(); update.Click+=async(_,_)=>await CheckUpdateAsync(true);
         Shown+=async(_,_)=>await CheckUpdateAsync(false);
+        UpdateUndoButton();
+    }
+    void LoadHistory()
+    {
+        try
+        {
+            if(!File.Exists(historyFile))return;
+            var loaded=JsonSerializer.Deserialize<List<List<OperationChange>>>(File.ReadAllText(historyFile),JsonOptions);
+            if(loaded is not null)history.AddRange(loaded.TakeLast(10));
+        }
+        catch(Exception ex)
+        {
+            try { File.Move(historyFile,historyFile+".corrupt-"+DateTime.Now.ToString("yyyyMMddHHmmss"),true); } catch {}
+            log.AppendText("Undo履歴を読み込めませんでした: "+ex.Message+Environment.NewLine);
+        }
+    }
+    void SaveHistory()
+    {
+        string? dir=Path.GetDirectoryName(historyFile);
+        Directory.CreateDirectory(dir!);
+        string temp=historyFile+".tmp";
+        File.WriteAllText(temp,JsonSerializer.Serialize(history,JsonOptions));
+        File.Move(temp,historyFile,true);
     }
     void Build()
     {
@@ -52,7 +80,12 @@ internal sealed class MainForm : Form
         try
         {
             var r=await service.RunAsync(source.Text,destination.Text,exts,recursive.Checked,copy.Checked,contentHeading.Checked,progress,CancellationToken.None);
-            if(r.Changes.Count>0){history.Push(r.Changes);while(history.Count>10){var keep=history.Reverse().Take(10).Reverse().ToArray();history.Clear();foreach(var item in keep)history.Push(item);}}
+            if(r.Changes.Count>0)
+            {
+                history.Add(r.Changes);
+                if(history.Count>10)history.RemoveAt(0);
+                SaveHistory();
+            }
             string summary=$"完了: 移動 {r.Moved} / コピー {r.Copied} / 結合 {r.Merged} / スキップ {r.Skipped} / 失敗 {r.Failed}";
             log.AppendText(summary+Environment.NewLine);status.Text=summary;UpdateUndoButton();MessageBox.Show(summary,"処理完了");
         }
@@ -65,9 +98,10 @@ internal sealed class MainForm : Form
         if(MessageBox.Show("直前のファイル操作を元に戻しますか？","元に戻す",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
         try
         {
-            var changes=history.Peek();
+            var changes=history[^1];
             FileMergeService.Undo(changes);
-            history.Pop();
+            history.RemoveAt(history.Count-1);
+            SaveHistory();
             log.AppendText($"元に戻しました: {changes.Count} 件"+Environment.NewLine);
             status.Text="直前の操作を元に戻しました。";
         }
