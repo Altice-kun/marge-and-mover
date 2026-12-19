@@ -448,7 +448,21 @@ internal sealed class UtilityToolsForm : Form
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual;
             Bounds = SystemInformation.VirtualScreen;
-            BackColor = Color.Black; Opacity = 0.28; Cursor = Cursors.Cross; DoubleBuffered = true;
+            AutoScaleMode = AutoScaleMode.None;
+            BackColor = Color.FromArgb(28, 30, 36);
+            Opacity = 1.0;
+            Cursor = Cursors.Cross;
+            DoubleBuffered = true;
+            try
+            {
+                var virtualScreen = SystemInformation.VirtualScreen;
+                var desktop = new Bitmap(virtualScreen.Width, virtualScreen.Height, PixelFormat.Format32bppArgb);
+                using (var graphics = Graphics.FromImage(desktop))
+                    graphics.CopyFromScreen(virtualScreen.Location, Point.Empty, virtualScreen.Size, CopyPixelOperation.SourceCopy);
+                BackgroundImage = desktop;
+                BackgroundImageLayout = ImageLayout.None;
+            }
+            catch (Exception ex) { CrashLogger.Write("OCR desktop capture", ex); }
             KeyPreview = true;
             MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) { start = e.Location; current = e.Location; dragging = true; Capture = true; } };
             MouseMove += (_, e) => { if (dragging) { current = e.Location; Invalidate(); } };
@@ -468,6 +482,8 @@ internal sealed class UtilityToolsForm : Form
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
+            using (var shade = new SolidBrush(Color.FromArgb(105, 0, 0, 0)))
+                e.Graphics.FillRectangle(shade, ClientRectangle);
             string instruction = rectangleMode ? "ドラッグしてOCRする範囲を選択  /  Escでキャンセル" : "色を取得する場所をクリック  /  Escでキャンセル";
             using var font = new Font("Segoe UI", 16, FontStyle.Bold);
             using var brush = new SolidBrush(Color.White);
