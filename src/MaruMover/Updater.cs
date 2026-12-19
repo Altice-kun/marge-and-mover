@@ -8,7 +8,7 @@ namespace MaruMover;
 
 internal sealed class Updater
 {
-    private const string ReleasesApi = "https://api.github.com/repos/Altice-kun/marge-and-mover/releases/latest";
+    private const string ReleasesApi = "https://api.github.com/repos/Altice-kun/marge-and-mover/releases?per_page=30";
     private const string AssetName = "MaruMover-win-x64.zip";
     private static readonly HttpClient Client = new();
 
@@ -28,7 +28,7 @@ internal sealed class Updater
         using var response = await Client.GetAsync(ReleasesApi, HttpCompletionOption.ResponseHeadersRead, token);
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
-            LastCheckMessage = "公開済みのアップデートはまだありません。";
+            LastCheckMessage = "公開済みのアップデートはまだありません。GitHub Releasesでリリースを公開してください。";
             status?.Report(LastCheckMessage);
             return null;
         }
@@ -39,8 +39,26 @@ internal sealed class Updater
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync(token);
         using var json = await JsonDocument.ParseAsync(stream, cancellationToken: token);
-        var root = json.RootElement;
+        var releases = json.RootElement;
+        if (releases.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("GitHub Releases APIの応答形式が不正です。");
 
+        var candidates = releases.EnumerateArray()
+            .Where(x => x.TryGetProperty("draft", out var draft) && !draft.GetBoolean())
+            .Where(x => x.TryGetProperty("tag_name", out var tagElement) && !string.IsNullOrWhiteSpace(tagElement.GetString()))
+            .Select(x => new { Release = x, Tag = x.GetProperty("tag_name").GetString()! })
+            .Where(x => Version.TryParse(x.Tag.TrimStart('v', 'V'), out _))
+            .OrderByDescending(x => Version.Parse(x.Tag.TrimStart('v', 'V')))
+            .ToArray();
+
+        if (candidates.Length == 0)
+        {
+            LastCheckMessage = "公開済みのアップデートはまだありません。GitHub Releasesでリリースを公開してください。";
+            status?.Report(LastCheckMessage);
+            return null;
+        }
+
+        var root = candidates[0].Release;
         string tag = root.GetProperty("tag_name").GetString() ?? "";
         if (!Version.TryParse(tag.TrimStart('v', 'V'), out var latest))
             throw new InvalidDataException("Releaseのバージョンが不正です。");
