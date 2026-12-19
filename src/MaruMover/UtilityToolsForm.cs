@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using NAudio.CoreAudioApi;
 using Tesseract;
+using DrawingImageFormat = System.Drawing.Imaging.ImageFormat;
 
 namespace MaruMover;
 
@@ -138,7 +139,7 @@ internal sealed class UtilityToolsForm : Form
                 using var bitmap = new Bitmap(w, h);
                 using (var g = Graphics.FromImage(bitmap)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; g.DrawImage(original, 0, 0, w, h); }
                 string ext = imageFormat.SelectedIndex switch { 1 => ".png", 2 => ".jpg", 3 => ".bmp", _ => Path.GetExtension(file) };
-                ImageFormat fmt = ext.ToLowerInvariant() switch { ".png" => ImageFormat.Png, ".jpg" or ".jpeg" => ImageFormat.Jpeg, ".bmp" => ImageFormat.Bmp, ".gif" => ImageFormat.Gif, ".tif" or ".tiff" => ImageFormat.Tiff, _ => ImageFormat.Png };
+                ImageFormat fmt = ext.ToLowerInvariant() switch { ".png" => DrawingImageFormat.Png, ".jpg" or ".jpeg" => DrawingImageFormat.Jpeg, ".bmp" => DrawingImageFormat.Bmp, ".gif" => DrawingImageFormat.Gif, ".tif" or ".tiff" => DrawingImageFormat.Tiff, _ => ImageFormat.Png };
                 string target = Path.Combine(imageOutput.Text, Path.GetFileNameWithoutExtension(file) + ext);
                 if (File.Exists(target)) target = Path.Combine(imageOutput.Text, Path.GetFileNameWithoutExtension(file) + "-" + Guid.NewGuid().ToString("N")[..6] + ext);
                 bitmap.Save(target, fmt); ok++;
@@ -218,7 +219,9 @@ internal sealed class UtilityToolsForm : Form
                 return;
             }
             using var engine = new TesseractEngine(tessdata, "jpn+eng", EngineMode.Default);
-            using var pix = PixConverter.ToPix(bitmap);
+            using var encoded = new MemoryStream();
+            bitmap.Save(encoded, DrawingImageFormat.Png);
+            using var pix = Pix.LoadFromMemory(encoded.ToArray());
             using var page = engine.Process(pix);
             ocrText.Text = page.GetText();
         }
