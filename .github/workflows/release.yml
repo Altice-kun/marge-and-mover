@@ -14,6 +14,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Fetch the branch/tag ref itself instead of requesting the raw commit SHA.
+          ref: ${{ github.ref }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
@@ -21,7 +24,7 @@ jobs:
         shell: pwsh
         run: |
           if ($env:GITHUB_REF_TYPE -eq "tag") {
-            $version = $env:GITHUB_REF_NAME.TrimStart("v")
+            $version = $env:GITHUB_REF_NAME -replace '^v', ''
           } else {
             $version = "1.0.0-dev.$env:GITHUB_RUN_NUMBER"
           }
