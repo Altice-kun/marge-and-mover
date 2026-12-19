@@ -8,15 +8,16 @@ internal sealed class MainForm : Form
     readonly RadioButton dirHeading=new(){Text="元ディレクトリ名で区切る",Checked=true}, contentHeading=new(){Text="内容から見出しを生成"};
     readonly TextBox log=new(){Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill};
     readonly Label status=new(){AutoSize=true,Text="移動元と移動先を指定してください。"};
-    readonly Button run=new(){Text="実行",AutoSize=true}, update=new(){Text="アップデート確認",AutoSize=true};
+    readonly Button run=new(){Text="実行",AutoSize=true}, undo=new(){Text="元に戻す (0/10)",AutoSize=true,Enabled=false}, update=new(){Text="アップデート確認",AutoSize=true};
     readonly ProgressBar bar=new(){Dock=DockStyle.Fill,Visible=false};
     readonly FileMergeService service=new();
     readonly Updater updater=new();
+    readonly Stack<List<OperationChange>> history=new();
 
     public MainForm()
     {
-        Text="まとめるくんと移すくん"; Width=850; Height=650; MinimumSize=new Size(700,520); StartPosition=FormStartPosition.CenterScreen;
-        Build(); run.Click+=async(_,_)=>await ExecuteAsync(); update.Click+=async(_,_)=>await CheckUpdateAsync(true);
+        Text="まとめるくんと移すくん"; Width=850; Height=680; MinimumSize=new Size(700,560); StartPosition=FormStartPosition.CenterScreen;
+        Build(); run.Click+=async(_,_)=>await ExecuteAsync(); undo.Click+=(_,_)=>UndoLast(); update.Click+=async(_,_)=>await CheckUpdateAsync(true);
         Shown+=async(_,_)=>await CheckUpdateAsync(false);
     }
     void Build()
@@ -30,7 +31,7 @@ internal sealed class MainForm : Form
         flow.Controls.Add(recursive);var ops=new FlowLayoutPanel{AutoSize=true};ops.Controls.Add(move);ops.Controls.Add(copy);flow.Controls.Add(ops);flow.Controls.Add(new Label{Text="結合時の区切り",AutoSize=true});flow.Controls.Add(dirHeading);flow.Controls.Add(contentHeading);
         flow.Controls.Add(new Label{Text="移動元と移動先が同じ場合は自動まとめモード（サブフォルダー・(1)等を検索）",AutoSize=true});box.Controls.Add(flow);grid.Controls.Add(box,0,3);grid.SetColumnSpan(box,3);
         grid.Controls.Add(log,0,4);grid.SetColumnSpan(log,3);grid.Controls.Add(status,0,5);grid.SetColumnSpan(status,3);
-        var buttons=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft};buttons.Controls.Add(run);buttons.Controls.Add(update);grid.Controls.Add(buttons,0,6);grid.SetColumnSpan(buttons,3);Controls.Add(grid);
+        var buttons=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft};buttons.Controls.Add(run);buttons.Controls.Add(undo);buttons.Controls.Add(update);grid.Controls.Add(buttons,0,6);grid.SetColumnSpan(buttons,3);Controls.Add(grid);
     }
     void AddPath(TableLayoutPanel grid,int row,string title,TextBox box)
     {
@@ -40,22 +41,42 @@ internal sealed class MainForm : Form
     async Task ExecuteAsync()
     {
         if(!Directory.Exists(source.Text)){MessageBox.Show("移動元フォルダーを選択してください。");return;}
+        if(string.IsNullOrWhiteSpace(destination.Text)){MessageBox.Show("移動先フォルダーを指定してください。");return;}
         string[] exts=extensions.Text.Split(new[]{',',';',' ','\t','\r','\n'},StringSplitOptions.RemoveEmptyEntries).Select(x=>x.StartsWith('.')?x:"."+x).ToArray();
         if(exts.Length==0){MessageBox.Show("拡張子を入力してください。");return;}
         bool same=string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(source.Text)),Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination.Text)),StringComparison.OrdinalIgnoreCase);
         string mode=same?"自動まとめモード":"通常モード", action=copy.Checked?"コピー":"移動";
         if(MessageBox.Show($"{mode}で{action}しますか？\n\n移動元: {source.Text}\n移動先: {destination.Text}\n拡張子: {string.Join(", ",exts)}","確認",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
-        run.Enabled=false;bar.Visible=true;bar.Style=ProgressBarStyle.Marquee;
+        SetBusy(true);bar.Visible=true;bar.Style=ProgressBarStyle.Marquee;
         var progress=new Progress<(int current,int total,string name)>(p=>{bar.Style=ProgressBarStyle.Continuous;bar.Maximum=Math.Max(1,p.total);bar.Value=Math.Min(p.current,bar.Maximum);status.Text=$"{p.name} ({p.current}/{p.total})";});
         try
         {
             var r=await service.RunAsync(source.Text,destination.Text,exts,recursive.Checked,copy.Checked,contentHeading.Checked,progress,CancellationToken.None);
-            string summary=$"完了: 移動 {r.moved} / コピー {r.copied} / 結合 {r.merged} / スキップ {r.skipped} / 失敗 {r.failed}";
-            log.AppendText(summary+Environment.NewLine);status.Text=summary;MessageBox.Show(summary,"処理完了");
+            if(r.Changes.Count>0){history.Push(r.Changes);while(history.Count>10){var keep=history.Reverse().Take(10).Reverse().ToArray();history.Clear();foreach(var item in keep)history.Push(item);}}
+            string summary=$"完了: 移動 {r.Moved} / コピー {r.Copied} / 結合 {r.Merged} / スキップ {r.Skipped} / 失敗 {r.Failed}";
+            log.AppendText(summary+Environment.NewLine);status.Text=summary;UpdateUndoButton();MessageBox.Show(summary,"処理完了");
         }
         catch(Exception ex){log.AppendText(ex+Environment.NewLine);MessageBox.Show(ex.Message,"エラー");}
-        finally{bar.Visible=false;run.Enabled=true;}
+        finally{bar.Visible=false;SetBusy(false);}
     }
+    void UndoLast()
+    {
+        if(history.Count==0)return;
+        if(MessageBox.Show("直前のファイル操作を元に戻しますか？","元に戻す",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+        try
+        {
+            var changes=history.Peek();
+            FileMergeService.Undo(changes);
+            history.Pop();
+            log.AppendText($"元に戻しました: {changes.Count} 件"+Environment.NewLine);
+            status.Text="直前の操作を元に戻しました。";
+        }
+        catch(Exception ex){MessageBox.Show("元に戻せませんでした。ファイルが外部で変更されている可能性があります。\n"+ex.Message,"Undoエラー",MessageBoxButtons.OK,MessageBoxIcon.Error);}
+        UpdateUndoButton();
+    }
+    void UpdateUndoButton(){undo.Text=$"元に戻す ({history.Count}/10)";undo.Enabled=history.Count>0;}
+    void SetBusy(bool busy){run.Enabled=!busy;undo.Enabled=!busy&&history.Count>0;update.Enabled=!busy;}
+
     async Task CheckUpdateAsync(bool manual)
     {
         try
