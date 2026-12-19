@@ -3,6 +3,14 @@ using System.Text.RegularExpressions;
 
 namespace MaruMover;
 
+internal sealed record OperationChange(
+    string SourcePath, string TargetPath, byte[] SourceBytes,
+    bool TargetExisted, byte[]? TargetBeforeBytes, bool SourceRemoved);
+
+internal sealed record OperationResult(
+    int Moved, int Copied, int Merged, int Skipped, int Failed,
+    List<OperationChange> Changes);
+
 internal sealed class FileMergeService
 {
     private static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -25,7 +33,7 @@ internal sealed class FileMergeService
         catch (DecoderFallbackException) { encoding = Encoding.GetEncoding(932); return encoding.GetString(bytes); }
     }
 
-    public async Task<(int moved,int copied,int merged,int skipped,int failed)> RunAsync(
+    public async Task<OperationResult> RunAsync(
         string source, string destination, string[] extensions, bool recursive, bool copy,
         bool contentHeading, IProgress<(int current,int total,string name)> progress, CancellationToken token)
     {
@@ -33,6 +41,7 @@ internal sealed class FileMergeService
         destination = Path.GetFullPath(destination);
         bool combine = string.Equals(Path.TrimEndingDirectorySeparator(source), Path.TrimEndingDirectorySeparator(destination), StringComparison.OrdinalIgnoreCase);
         if (!Directory.Exists(source)) throw new DirectoryNotFoundException("移動元フォルダーがありません。");
+
         var option = (recursive || combine) ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
         var files = Directory.EnumerateFiles(source, "*", option)
             .Where(p => extensions.Contains(Path.GetExtension(p), StringComparer.OrdinalIgnoreCase))
@@ -44,6 +53,8 @@ internal sealed class FileMergeService
 
         Directory.CreateDirectory(destination);
         int moved=0,copiedCount=0,merged=0,skipped=0,failed=0,index=0;
+        var changes = new List<OperationChange>();
+
         foreach (string file in files)
         {
             token.ThrowIfCancellationRequested(); index++;
@@ -73,7 +84,9 @@ internal sealed class FileMergeService
                     string gap = existing.Length==0 || existing.EndsWith("\n") ? "" : Environment.NewLine;
                     string result = existing + gap + Environment.NewLine + heading + Environment.NewLine + Environment.NewLine + added;
                     await File.WriteAllBytesAsync(target,enc.GetBytes(result),token);
-                    if (!copy) File.Delete(file);
+                    bool removed = !copy;
+                    if (removed) File.Delete(file);
+                    changes.Add(new OperationChange(file,target,input,true,old,removed));
                     merged++;
                 }
                 else if (File.Exists(target) && combine) skipped++;
@@ -88,11 +101,35 @@ internal sealed class FileMergeService
                     }
                     if(copy) { File.Copy(file,actual); copiedCount++; }
                     else { File.Move(file,actual); moved++; }
+                    changes.Add(new OperationChange(file,actual,input,false,null,!copy));
                 }
             }
             catch(OperationCanceledException){throw;}
             catch { failed++; }
         }
-        return(moved,copiedCount,merged,skipped,failed);
+        return new OperationResult(moved,copiedCount,merged,skipped,failed,changes);
+    }
+
+    public static void Undo(IReadOnlyList<OperationChange> changes)
+    {
+        foreach (var change in changes.AsEnumerable().Reverse())
+        {
+            if (change.TargetExisted)
+            {
+                if (change.TargetBeforeBytes is null) throw new IOException("結合前のバックアップがありません。");
+                Directory.CreateDirectory(Path.GetDirectoryName(change.TargetPath)!);
+                File.WriteAllBytes(change.TargetPath,change.TargetBeforeBytes);
+            }
+            else if (File.Exists(change.TargetPath))
+            {
+                File.Delete(change.TargetPath);
+            }
+
+            if (change.SourceRemoved)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(change.SourcePath)!);
+                File.WriteAllBytes(change.SourcePath,change.SourceBytes);
+            }
+        }
     }
 }
