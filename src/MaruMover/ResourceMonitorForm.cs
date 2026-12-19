@@ -9,6 +9,7 @@ internal sealed class ResourceMonitorForm : Form
     private readonly ResourceGauge gauge = new();
     private readonly ResourceSampler sampler = new();
     private bool suppressing;
+    private bool monitorEnabled;
 
     public ResourceMonitorForm()
     {
@@ -29,6 +30,8 @@ internal sealed class ResourceMonitorForm : Form
 
     public void SetMonitorVisible(bool visible)
     {
+        monitorEnabled = visible;
+        if (!visible) suppressing = false;
         if (visible)
         {
             if (!Visible) Show();
@@ -46,6 +49,7 @@ internal sealed class ResourceMonitorForm : Form
 
     private void RefreshMetrics()
     {
+        if (!monitorEnabled) return;
         try
         {
             bool fullScreen = IsAnotherAppFullscreen();
