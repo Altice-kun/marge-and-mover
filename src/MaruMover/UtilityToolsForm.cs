@@ -19,6 +19,10 @@ internal sealed class UtilityToolsForm : Form
     private readonly TextBox networkOutput = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both };
     private readonly string settingsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MaruMover");
     private bool sleepEnabled;
+    private readonly System.Windows.Forms.Timer sleepTimer = new() { Interval = 1000 };
+    private DateTime sleepUntilUtc;
+    private readonly NumericUpDown sleepMinutes = new() { Minimum = 1, Maximum = 1440, Value = 30, Width = 90 };
+    private readonly Label sleepRemaining = new() { AutoSize = true, Text = "タイマー未設定" };
 
     public UtilityToolsForm()
     {
@@ -27,7 +31,8 @@ internal sealed class UtilityToolsForm : Form
         StartPosition = FormStartPosition.CenterParent;
         Font = new Font("Segoe UI", 9F);
         BuildUi();
-        FormClosing += (_, _) => SetSleepInhibition(false);
+        sleepTimer.Tick += (_, _) => UpdateSleepTimer();
+        FormClosing += (_, _) => { sleepTimer.Stop(); SetSleepInhibition(false); };
         RefreshVolumeSessions();
         RefreshWindows();
     }
@@ -43,6 +48,7 @@ internal sealed class UtilityToolsForm : Form
         tabs.TabPages.Add(BuildTopTab());
         tabs.TabPages.Add(BuildVolumeTab());
         tabs.TabPages.Add(BuildNetworkTab());
+        using (var extra = new ExtraToolsForm()) extra.AppendTabsTo(tabs);
         Controls.Add(tabs);
     }
 
@@ -182,9 +188,38 @@ internal sealed class UtilityToolsForm : Form
     {
         var p = Page("一時スリープ抑止"); var f = Flow();
         f.Controls.Add(keepAwake); f.Controls.Add(sleepState);
-        f.Controls.Add(new Label { Text = "このウィンドウを閉じると自動的に解除します。", AutoSize = true });
-        keepAwake.CheckedChanged += (_, _) => SetSleepInhibition(keepAwake.Checked);
+        f.Controls.Add(new Label { Text = "指定時間だけスリープを抑止します。時間経過またはチェック解除で自動解除します。", AutoSize = true });
+        var timerRow = Flow();
+        timerRow.Controls.Add(new Label { Text = "抑止時間（分）", AutoSize = true, Padding = new Padding(0, 7, 0, 0) });
+        timerRow.Controls.Add(sleepMinutes);
+        timerRow.Controls.Add(Btn("タイマー開始", () => StartSleepTimer()));
+        timerRow.Controls.Add(Btn("タイマー解除", () => StopSleepTimer()));
+        timerRow.Controls.Add(sleepRemaining);
+        f.Controls.Add(timerRow);
+        keepAwake.CheckedChanged += (_, _) => { if (keepAwake.Checked) SetSleepInhibition(true); else StopSleepTimer(); };
         p.Controls.Add(f); return p;
+    }
+    private void StartSleepTimer()
+    {
+        keepAwake.Checked = true;
+        SetSleepInhibition(true);
+        sleepUntilUtc = DateTime.UtcNow.AddMinutes((double)sleepMinutes.Value);
+        sleepTimer.Start();
+        UpdateSleepTimer();
+    }
+    private void StopSleepTimer()
+    {
+        sleepTimer.Stop();
+        sleepUntilUtc = DateTime.MinValue;
+        if (keepAwake.Checked) keepAwake.Checked = false;
+        else SetSleepInhibition(false);
+        sleepRemaining.Text = "タイマー未設定";
+    }
+    private void UpdateSleepTimer()
+    {
+        var remaining = sleepUntilUtc - DateTime.UtcNow;
+        if (remaining <= TimeSpan.Zero) { StopSleepTimer(); sleepState.Text = "時間経過により解除"; return; }
+        sleepRemaining.Text = $"残り {remaining:hh\\:mm\\:ss}";
     }
     [DllImport("kernel32.dll", SetLastError = true)] private static extern uint SetThreadExecutionState(uint flags);
     private void SetSleepInhibition(bool enabled)
@@ -333,19 +368,27 @@ internal sealed class UtilityToolsForm : Form
         var f = Flow();
         f.Controls.Add(Btn("速度・Ping・阿部寛のホームページを測定", async () =>
         {
-            networkOutput.Text = "測定中です。ダウンロード／アップロードで数MBの通信を行います...";
-            networkOutput.Text = await RunNetworkDiagnosticsAsync();
+            using var loading = new NetworkLoadingForm();
+            loading.Show(this);
+            loading.SetStatus("測定を準備しています...");
+            try
+            {
+                var progress = new Progress<string>(loading.SetStatus);
+                networkOutput.Text = await RunNetworkDiagnosticsAsync(progress);
+            }
+            finally { loading.Close(); }
         }));
         f.Controls.Add(Btn("結果をコピー", () => { if (networkOutput.Text.Length > 0) Clipboard.SetText(networkOutput.Text); }));
         layout.Controls.Add(f, 0, 0); layout.Controls.Add(networkOutput, 0, 1); p.Controls.Add(layout); return p;
     }
-    private static async Task<string> RunNetworkDiagnosticsAsync()
+    private static async Task<string> RunNetworkDiagnosticsAsync(IProgress<string>? progress = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("=== ネットワーク測定 ===").AppendLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
         using var client = new HttpClient(new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.None }) { Timeout = TimeSpan.FromSeconds(30) };
         try
         {
+            progress?.Report("ダウンロード速度を測定しています...");
             const int bytes = 8 * 1024 * 1024;
             var sw = Stopwatch.StartNew();
             using var response = await client.GetAsync($"https://speed.cloudflare.com/__down?bytes={bytes}", HttpCompletionOption.ResponseHeadersRead);
@@ -359,6 +402,7 @@ internal sealed class UtilityToolsForm : Form
         catch (Exception ex) { sb.AppendLine("ダウンロード測定失敗: " + ex.Message); }
         try
         {
+            progress?.Report("アップロード速度を測定しています...");
             byte[] payload = new byte[2 * 1024 * 1024];
             Random.Shared.NextBytes(payload);
             var sw = Stopwatch.StartNew();
@@ -371,12 +415,14 @@ internal sealed class UtilityToolsForm : Form
         catch (Exception ex) { sb.AppendLine("アップロード測定失敗: " + ex.Message); }
         try
         {
+            progress?.Report("Ping（8.8.8.8）を測定しています...");
             using var ping = new Ping();
             var times = new List<long>();
-            for (int i = 0; i < 4; i++) { var reply = await ping.SendPingAsync("abehiroshi.la.coocan.jp", 4000); if (reply.Status == IPStatus.Success) times.Add(reply.RoundtripTime); }
-            sb.AppendLine(times.Count == 0 ? "Ping: 応答なし（ICMPが遮断されている可能性があります）" : $"Ping（阿部寛のホームページのホスト）: 平均 {times.Average():0.0} ms / 最小 {times.Min()} ms / 最大 {times.Max()} ms");
+            for (int i = 0; i < 4; i++) { var reply = await ping.SendPingAsync("8.8.8.8", 4000); if (reply.Status == IPStatus.Success) times.Add(reply.RoundtripTime); }
+            sb.AppendLine(times.Count == 0 ? "Ping: 応答なし（ICMPが遮断されている可能性があります）" : $"Ping（8.8.8.8）: 平均 {times.Average():0.0} ms / 最小 {times.Min()} ms / 最大 {times.Max()} ms");
         }
         catch (Exception ex) { sb.AppendLine("Ping失敗: " + ex.Message); }
+        progress?.Report("阿部寛のホームページへのHTTP応答を測定しています...");
         try
         {
             var sw = Stopwatch.StartNew();
@@ -385,7 +431,7 @@ internal sealed class UtilityToolsForm : Form
             sb.AppendLine($"阿部寛のホームページ: HTTP {(int)response.StatusCode} / 応答時間 {sw.Elapsed.TotalMilliseconds:0} ms / {(response.RequestMessage?.RequestUri?.ToString() ?? "")}");
         }
         catch (Exception ex) { sb.AppendLine("阿部寛のホームページ測定失敗: " + ex.Message); }
-        sb.AppendLine().AppendLine("※速度測定はCloudflareのテストサーバーを使用。Pingは対象ホストのICMP応答に依存します。");
+        sb.AppendLine().AppendLine("※速度測定はCloudflareのテストサーバーを使用。PingはGoogle Public DNS（8.8.8.8）のICMP応答に依存します。");
         return sb.ToString();
     }
 
@@ -440,7 +486,26 @@ internal sealed class UtilityToolsForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { if (sleepEnabled) SetSleepInhibition(false); audioDevice?.Dispose(); audioDevice=null; }
+        if (disposing) { sleepTimer.Stop(); sleepTimer.Dispose(); if (sleepEnabled) SetSleepInhibition(false); audioDevice?.Dispose(); audioDevice=null; }
         base.Dispose(disposing);
+    }
+}
+
+internal sealed class NetworkLoadingForm : Form
+{
+    private readonly Label message = new() { Dock = DockStyle.Top, Height = 48, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(14, 8, 14, 4), Text = "ネットワークを測定しています..." };
+    private readonly ProgressBar progress = new() { Dock = DockStyle.Top, Height = 8, Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 28 };
+    public NetworkLoadingForm()
+    {
+        Text = "ネットワーク測定"; FormBorderStyle = FormBorderStyle.FixedDialog;
+        StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false; ControlBox = false;
+        ClientSize = new Size(430, 86); BackColor = Color.FromArgb(248, 250, 253);
+        Controls.Add(progress); Controls.Add(message);
+    }
+    public void SetStatus(string value)
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired) { BeginInvoke(new Action<string>(SetStatus), value); return; }
+        message.Text = value;
     }
 }
