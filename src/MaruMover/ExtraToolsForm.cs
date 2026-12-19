@@ -29,6 +29,16 @@ internal sealed class ExtraToolsForm : Form
 
     private static TabPage Page(string title) => new(title) { Padding = new Padding(12) };
     private static FlowLayoutPanel Flow() => new() { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(4) };
+    public void AppendTabsTo(TabControl target)
+    {
+        while (tabs.TabPages.Count > 0)
+        {
+            var page = tabs.TabPages[0];
+            tabs.TabPages.RemoveAt(0);
+            target.TabPages.Add(page);
+        }
+    }
+
     private static Button Btn(string text, Action action) { var b = new Button { Text = text, AutoSize = true, Padding = new Padding(8, 4, 8, 4) }; b.Click += (_, _) => action(); return b; }
     private static string Folder(string initial) { using var d = new FolderBrowserDialog { SelectedPath = Directory.Exists(initial) ? initial : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) }; return d.ShowDialog() == DialogResult.OK ? d.SelectedPath : initial; }
     private static TextBox Output() => new() { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Both, WordWrap = false };
