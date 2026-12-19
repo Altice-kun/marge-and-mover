@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Reflection;
 using System.Text.Json;
+using System.Net;
 
 namespace MaruMover;
 
@@ -10,57 +11,138 @@ internal sealed class Updater
     private const string ReleasesApi = "https://api.github.com/repos/Altice-kun/marge-and-mover/releases/latest";
     private const string AssetName = "MaruMover-win-x64.zip";
     private static readonly HttpClient Client = new();
-    static Updater() => Client.DefaultRequestHeaders.UserAgent.ParseAdd("MaruMover-Updater/1.0");
+
+    public string LastCheckMessage { get; private set; } = "アップデートを確認していません。";
+
+    static Updater()
+    {
+        Client.DefaultRequestHeaders.UserAgent.ParseAdd("MaruMover-Updater/2.0");
+        Client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+    }
 
     public async Task<string?> DownloadUpdateAsync(IProgress<string>? status = null, CancellationToken token = default)
     {
-        using var response = await Client.GetAsync(ReleasesApi,token);
+        LastCheckMessage = "アップデートを確認中...";
+        status?.Report(LastCheckMessage);
+
+        using var response = await Client.GetAsync(ReleasesApi, HttpCompletionOption.ResponseHeadersRead, token);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            LastCheckMessage = "公開済みのアップデートはまだありません。";
+            status?.Report(LastCheckMessage);
+            return null;
+        }
+
+        if (response.StatusCode == HttpStatusCode.Forbidden && response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining) && remaining.FirstOrDefault() == "0")
+            throw new HttpRequestException("GitHub APIの確認回数上限に達しました。時間をおいて再試行してください。");
+
         response.EnsureSuccessStatusCode();
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
-        var root=json.RootElement;
-        string tag=root.GetProperty("tag_name").GetString() ?? "";
-        if(!Version.TryParse(tag.TrimStart('v','V'),out var latest)) throw new InvalidDataException("Releaseのバージョンが不正です。");
-        var current=Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1,0);
-        if(latest<=current) return null;
-        var asset=root.GetProperty("assets").EnumerateArray().FirstOrDefault(x=>x.GetProperty("name").GetString()==AssetName);
-        if(asset.ValueKind==JsonValueKind.Undefined) throw new FileNotFoundException($"Releaseに {AssetName} がありません。");
+        await using var stream = await response.Content.ReadAsStreamAsync(token);
+        using var json = await JsonDocument.ParseAsync(stream, cancellationToken: token);
+        var root = json.RootElement;
+
+        string tag = root.GetProperty("tag_name").GetString() ?? "";
+        if (!Version.TryParse(tag.TrimStart('v', 'V'), out var latest))
+            throw new InvalidDataException("Releaseのバージョンが不正です。");
+
+        var current = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 0);
+        if (latest <= current)
+        {
+            LastCheckMessage = $"最新バージョンです（{current}）。";
+            status?.Report(LastCheckMessage);
+            return null;
+        }
+
+        var asset = root.GetProperty("assets").EnumerateArray()
+            .FirstOrDefault(x => x.GetProperty("name").GetString() == AssetName);
+        if (asset.ValueKind == JsonValueKind.Undefined)
+            throw new FileNotFoundException($"Releaseに {AssetName} がありません。");
+
+        string? downloadUrl = asset.GetProperty("browser_download_url").GetString();
+        if (!Uri.TryCreate(downloadUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            !string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("アップデートのダウンロードURLが不正です。");
+
         status?.Report($"バージョン {latest} をダウンロード中...");
-        byte[] data=await Client.GetByteArrayAsync(asset.GetProperty("browser_download_url").GetString()!,token);
-        string zip=Path.Combine(Path.GetTempPath(),$"marumover-{Guid.NewGuid():N}.zip");
-        await File.WriteAllBytesAsync(zip,data,token);
+        using var download = await Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token);
+        download.EnsureSuccessStatusCode();
+
+        string zip = Path.Combine(Path.GetTempPath(), $"marumover-{Guid.NewGuid():N}.zip");
+        await using (var output = new FileStream(zip, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            await download.Content.CopyToAsync(output, token);
+
+        LastCheckMessage = $"バージョン {latest} をダウンロードしました。";
+        status?.Report(LastCheckMessage);
         return zip;
     }
 
     public static void ApplyAfterExit(string zip)
     {
-        string exe=Environment.ProcessPath ?? throw new InvalidOperationException("EXEの場所を取得できません。");
-        int pid=Environment.ProcessId;
-        string install=AppContext.BaseDirectory;
-        string script=Path.Combine(Path.GetTempPath(),$"marumover-update-{Guid.NewGuid():N}.ps1");
-        string ps=@"
+        string exe = Environment.ProcessPath ?? throw new InvalidOperationException("EXEの場所を取得できません。");
+        int pid = Environment.ProcessId;
+        string install = AppContext.BaseDirectory;
+        string script = Path.Combine(Path.GetTempPath(), $"marumover-update-{Guid.NewGuid():N}.ps1");
+        string ps = @"
 param($PidToWait,$Zip,$Install,$Exe)
+$ErrorActionPreference = 'Stop'
+$stage = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+$backup = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 try {
   Wait-Process -Id $PidToWait -ErrorAction SilentlyContinue
-  $stage = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
+  try {
+    foreach ($entry in $archive.Entries) {
+      $target = [IO.Path]::GetFullPath((Join-Path $stage $entry.FullName))
+      $root = [IO.Path]::GetFullPath($stage) + [IO.Path]::DirectorySeparatorChar
+      if (!$target.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)) { throw 'ZIP内に不正なパスがあります。' }
+    }
+  } finally { $archive.Dispose() }
   Expand-Archive -LiteralPath $Zip -DestinationPath $stage -Force
-  Get-ChildItem -LiteralPath $stage -File -Recurse | ForEach-Object {
-    $rel = $_.FullName.Substring($stage.Length).TrimStart([IO.Path]::DirectorySeparatorChar)
-    if ($rel -ieq 'appsettings.json') { return }
+  New-Item -ItemType Directory -Force -Path $backup | Out-Null
+  $files = Get-ChildItem -LiteralPath $stage -File -Recurse
+  foreach ($file in $files) {
+    $rel = $file.FullName.Substring($stage.Length).TrimStart([IO.Path]::DirectorySeparatorChar)
+    if ($rel -ieq 'appsettings.json') { continue }
     $dest = Join-Path $Install $rel
+    $old = Join-Path $backup $rel
     New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
-    Copy-Item -LiteralPath $_.FullName -Destination $dest -Force
+    if (Test-Path -LiteralPath $dest) {
+      New-Item -ItemType Directory -Force -Path (Split-Path $old) | Out-Null
+      Copy-Item -LiteralPath $dest -Destination $old -Force
+    }
+    Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
   }
   Remove-Item $stage -Recurse -Force
+  Remove-Item $backup -Recurse -Force
   Remove-Item $Zip -Force
   Start-Process -FilePath $Exe
 } catch {
+  if (Test-Path $backup) {
+    Get-ChildItem -LiteralPath $backup -File -Recurse | ForEach-Object {
+      $rel = $_.FullName.Substring($backup.Length).TrimStart([IO.Path]::DirectorySeparatorChar)
+      $dest = Join-Path $Install $rel
+      New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
+      Copy-Item -LiteralPath $_.FullName -Destination $dest -Force
+    }
+  }
   Add-Type -AssemblyName PresentationFramework
-  [System.Windows.MessageBox]::Show('アップデートに失敗しました: ' + $_.Exception.Message)
+  [System.Windows.MessageBox]::Show('アップデートに失敗しました: ' + $_.Exception.Message,'まとめるくんと移すくん')
+} finally {
+  Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item $backup -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item $Zip -Force -ErrorAction SilentlyContinue
+  Remove-Item $PSCommandPath -Force -ErrorAction SilentlyContinue
 }
 ";
-        File.WriteAllText(script,ps);
-        string args=$"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" -PidToWait {pid} -Zip \"{zip}\" -Install \"{install}\" -Exe \"{exe}\"";
-        Process.Start(new ProcessStartInfo("powershell.exe",args){UseShellExecute=false,CreateNoWindow=true});
+        File.WriteAllText(script, ps);
+        string args = $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" -PidToWait {pid} -Zip \"{zip}\" -Install \"{install}\" -Exe \"{exe}\"";
+        Process.Start(new ProcessStartInfo("powershell.exe", args)
+        {
+            UseShellExecute = true,
+            Verb = "runas",
+            WindowStyle = ProcessWindowStyle.Hidden
+        });
         Application.Exit();
     }
 }
