@@ -12,7 +12,7 @@ internal sealed class MainForm : Form
     readonly TextBox log=new(){Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill};
     readonly Label status=new(){AutoSize=true,Text="移動元と移動先を指定してください。"};
     readonly Button preview=new(){Text="プレビュー",AutoSize=true}, swapPaths=new(){Text="入れ替え",AutoSize=true}, openDestination=new(){Text="移動先を開く",AutoSize=true};
-    readonly Button utilities=new(){Text="便利ツール",AutoSize=true}, appIcon=new(){Text="アプリアイコン",AutoSize=true};
+    readonly Button utilities=new(){Text="便利ツール",AutoSize=true}, extraTools=new(){Text="追加機能10選",AutoSize=true}, appIcon=new(){Text="アプリアイコン",AutoSize=true};
     readonly Button run=new(){Text="実行",AutoSize=true}, undo=new(){Text="元に戻す (0/10)",AutoSize=true,Enabled=false}, update=new(){Text="アップデート確認",AutoSize=true};
     readonly ProgressBar bar=new(){Dock=DockStyle.Fill,Visible=false};
     readonly ComboBox language=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=190};
@@ -52,7 +52,7 @@ internal sealed class MainForm : Form
                 }
             };
         }
-        utilities.Click+=(_,_)=>{using var tools=new UtilityToolsForm();if(Icon is not null)tools.Icon=(Icon)Icon.Clone();tools.ShowDialog(this);}; appIcon.Click+=(_,_)=>ChooseAppIcon();
+        utilities.Click+=(_,_)=>{using var tools=new UtilityToolsForm();if(Icon is not null)tools.Icon=(Icon)Icon.Clone();tools.ShowDialog(this);}; extraTools.Click+=(_,_)=>{using var tools=new ExtraToolsForm();if(Icon is not null)tools.Icon=(Icon)Icon.Clone();tools.ShowDialog(this);}; appIcon.Click+=(_,_)=>ChooseAppIcon();
         run.Click+=async(_,_)=>await ExecuteAsync(); preview.Click+=(_,_)=>PreviewFiles(); swapPaths.Click+=(_,_)=>{(source.Text,destination.Text)=(destination.Text,source.Text);}; openDestination.Click+=(_,_)=>OpenDestination(); undo.Click+=(_,_)=>UndoLast(); update.Click+=async(_,_)=>await CheckUpdateAsync(true);
         language.SelectedIndexChanged+=(_,_)=>{if(language.SelectedItem is LanguageOption item){Localization.SetLanguage(item.Name);ApplyLanguage();}};
         Shown+=async(_,_)=>await CheckUpdateAsync(false);
@@ -244,9 +244,9 @@ internal sealed class MainForm : Form
         foreach(var c in Localization.GetLanguages()) language.Items.Add(new LanguageOption(c.Name,c.NativeName));
         var preferred=language.Items.Cast<LanguageOption>().FirstOrDefault(x=>x.Name.StartsWith(Localization.CurrentLanguage,StringComparison.OrdinalIgnoreCase));
         if(preferred is not null)language.SelectedItem=preferred;
-        buttons.Controls.Add(run);buttons.Controls.Add(utilities);buttons.Controls.Add(appIcon);buttons.Controls.Add(preview);buttons.Controls.Add(swapPaths);buttons.Controls.Add(openDestination);buttons.Controls.Add(undo);buttons.Controls.Add(update);buttons.Controls.Add(language);
+        buttons.Controls.Add(run);buttons.Controls.Add(utilities);buttons.Controls.Add(extraTools);buttons.Controls.Add(appIcon);buttons.Controls.Add(preview);buttons.Controls.Add(swapPaths);buttons.Controls.Add(openDestination);buttons.Controls.Add(undo);buttons.Controls.Add(update);buttons.Controls.Add(language);
         grid.Controls.Add(buttons,0,6);grid.SetColumnSpan(buttons,3);Controls.Add(grid);
-        foreach(var b in new[]{run,utilities,appIcon,preview,swapPaths,openDestination,undo,update}){b.FlatStyle=FlatStyle.Flat;b.BackColor=Color.White;b.Padding=new Padding(8,4,8,4);b.FlatAppearance.BorderColor=Color.FromArgb(210,218,228);}
+        foreach(var b in new[]{run,utilities,extraTools,appIcon,preview,swapPaths,openDestination,undo,update}){b.FlatStyle=FlatStyle.Flat;b.BackColor=Color.White;b.Padding=new Padding(8,4,8,4);b.FlatAppearance.BorderColor=Color.FromArgb(210,218,228);}
         log.BackColor=Color.White;log.BorderStyle=BorderStyle.FixedSingle;
     }
     void AddPath(TableLayoutPanel grid,int row,string title,TextBox box)
@@ -348,15 +348,38 @@ internal sealed class MainForm : Form
 
     async Task CheckUpdateAsync(bool manual)
     {
+        using var window = new UpdateProgressForm();
+        if (manual) window.Show(this);
+        else window.Show(this);
         try
         {
-            status.Text="アップデートを確認中...";
-            string? zip=await updater.DownloadUpdateAsync(new Progress<string>(s=>status.Text=s));
-            if(zip is null){status.Text=updater.LastCheckMessage;if(manual)MessageBox.Show(updater.LastCheckMessage,"アップデート");return;}
-            if(MessageBox.Show("新しいバージョンがあります。アップデートしますか？","アップデート",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes)
+            status.Text = "アップデートを確認中...";
+            var progress = new Progress<string>(s => { status.Text = s; window.SetStatus(s); });
+            string? zip = await updater.DownloadUpdateAsync(progress, window.Token);
+            if (zip is null)
+            {
+                status.Text = updater.LastCheckMessage;
+                window.Close();
+                if (manual) MessageBox.Show(updater.LastCheckMessage, "アップデート");
+                return;
+            }
+            window.SetStatus("ダウンロード完了。適用の準備をしています...");
+            window.Close();
+            if (MessageBox.Show("新しいバージョンをダウンロードしました。アプリを終了してアップデートを適用しますか？", "アップデート", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
                 Updater.ApplyAfterExit(zip);
             else File.Delete(zip);
         }
-        catch(Exception ex){status.Text="更新確認に失敗しました。";if(manual)MessageBox.Show(ex.Message,"アップデート");}
+        catch (OperationCanceledException)
+        {
+            status.Text = "アップデートをキャンセルしました。";
+            if (!window.IsDisposed) window.Close();
+        }
+        catch (Exception ex)
+        {
+            status.Text = "更新確認に失敗しました。";
+            if (!window.IsDisposed) window.Close();
+            if (manual) MessageBox.Show(ex.Message, "アップデート", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            else CrashLogger.Write("Automatic update check", ex);
+        }
     }
 }
