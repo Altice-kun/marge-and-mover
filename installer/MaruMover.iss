@@ -49,13 +49,15 @@ var
   ExistingVersion: string;
   UninstallKey: string;
 begin
-  UninstallKey := 'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{D8D3E08A-2E5B-4B8E-9A8B-1D45B3F5A901}_is1';
+  UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{D8D3E08A-2E5B-4B8E-9A8B-1D45B3F5A901}_is1';
   ExistingVersion := '';
   if RegQueryStringValue(HKLM64, UninstallKey, 'DisplayVersion', ExistingVersion) then
   begin
     WizardForm.WelcomeLabel2.Caption :=
-      'このアプリは既にインストールされています（バージョン ' + ExistingVersion + '）。' + #13#10#13#10 +
-      '既存の設定とインストール先を引き継いで更新または修復します。' + #13#10 +
-      '続行するとアプリケーションのファイルが置き換えられます。';
+      '既存のインストールを検出しました。' + #13#10 +
+      'インストール済みバージョン: ' + ExistingVersion + #13#10 +
+      '新しいバージョン: {#AppVersion}' + #13#10#13#10 +
+      '既存のインストール先とユーザー設定を維持したまま更新できます。' + #13#10 +
+      '同じバージョンを再インストールする場合は、修復インストールとして利用できます。';
   end;
 end;
