@@ -1,52 +1,40 @@
 using System.Diagnostics;
 using System.Drawing.Imaging;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
-using Microsoft.Win32;
+using NAudio.CoreAudioApi;
+using Windows.Graphics.Imaging;
+using Windows.Media.Ocr;
+using Windows.Storage.Streams;
 
 namespace MaruMover;
 
 internal sealed class UtilityToolsForm : Form
 {
-    private readonly string settingsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MaruMover");
-    private readonly CheckBox keepAwake = new() { Text = "有効にする（このウィンドウを閉じると解除）", AutoSize = true };
-    private readonly CheckBox alwaysOnTop = new() { Text = "このウィンドウを最前面に固定", AutoSize = true };
-    private readonly Label sleepState = new() { AutoSize = true, Text = "スリープ抑止：無効" };
     private readonly FlowLayoutPanel volumePanel = new() { Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
     private readonly TextBox ocrText = new() { Multiline = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both };
-    private readonly TextBox registryKey = new() { Text = @"HKEY_CURRENT_USER\Software\MaruMover", Width = 380 };
-    private readonly TextBox registryName = new() { Text = "Example", Width = 180 };
-    private readonly TextBox registryValue = new() { Text = "1", Width = 240 };
-    private readonly ComboBox registryType = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
-    private readonly TextBox downloadFolder = new() { Text = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + @"\Downloads", Width = 360 };
-    private readonly TextBox imageSource = new() { Text = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), Width = 300 };
-    private readonly TextBox imageOutput = new() { Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Resized"), Width = 300 };
-    private readonly NumericUpDown imageWidth = new() { Minimum = 1, Maximum = 20000, Value = 1280, Width = 90 };
-    private readonly NumericUpDown imageHeight = new() { Minimum = 1, Maximum = 20000, Value = 720, Width = 90 };
-    private readonly ComboBox imageFormat = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100 };
-    private readonly CheckBox keepRatio = new() { Text = "縦横比を維持", Checked = true, AutoSize = true };
-    private readonly Label selectedColor = new() { Text = "#FFFFFF  RGB(255, 255, 255)", AutoSize = true, Padding = new Padding(8) };
-    private readonly ColorDialog colorDialog = new();
+    private readonly Label pickedColor = new() { AutoSize = true, Padding = new Padding(8), Text = "画面上をクリックして色を取得" };
+    private readonly ListView windowList = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false };
+    private readonly TextBox networkOutput = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both };
+    private readonly string settingsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MaruMover");
     private bool sleepEnabled;
 
     public UtilityToolsForm()
     {
-        Text = "便利ツール";
-        Width = 850; Height = 690; MinimumSize = new Size(700, 550);
+        Text = "まとめるくんと移すくん - 設定・ツール";
+        Width = 900; Height = 720; MinimumSize = new Size(740, 580);
         StartPosition = FormStartPosition.CenterParent;
         Font = new Font("Segoe UI", 9F);
         BuildUi();
         FormClosing += (_, _) => SetSleepInhibition(false);
-        keepAwake.CheckedChanged += (_, _) => SetSleepInhibition(keepAwake.Checked);
-        alwaysOnTop.CheckedChanged += (_, _) => TopMost = alwaysOnTop.Checked;
-        LoadSavedIcon();
+        RefreshVolumeSessions();
+        RefreshWindows();
     }
 
     private void BuildUi()
     {
         var tabs = new TabControl { Dock = DockStyle.Fill };
-        tabs.TabPages.Add(BuildIconTab());
-        tabs.TabPages.Add(BuildRegistryTab());
         tabs.TabPages.Add(BuildDownloadsTab());
         tabs.TabPages.Add(BuildImageTab());
         tabs.TabPages.Add(BuildColorTab());
@@ -58,7 +46,7 @@ internal sealed class UtilityToolsForm : Form
         Controls.Add(tabs);
     }
 
-    private TabPage Page(string title) => new(title) { Padding = new Padding(14) };
+    private static TabPage Page(string title) => new(title) { Padding = new Padding(12) };
     private static FlowLayoutPanel Flow() => new() { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(4) };
     private static Button Btn(string text, Action action)
     {
@@ -66,123 +54,44 @@ internal sealed class UtilityToolsForm : Form
         b.Click += (_, _) => action();
         return b;
     }
-    private static void AddRow(Control parent, string label, Control input)
-    {
-        var row = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = true, Padding = new Padding(4) };
-        row.Controls.Add(new Label { Text = label, AutoSize = true, Width = 120, Padding = new Padding(0, 7, 0, 0) });
-        row.Controls.Add(input);
-        parent.Controls.Add(row);
-    }
     private static string PickFolder(string initial)
     {
         using var d = new FolderBrowserDialog { SelectedPath = Directory.Exists(initial) ? initial : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) };
         return d.ShowDialog() == DialogResult.OK ? d.SelectedPath : initial;
     }
 
-    private TabPage BuildIconTab()
-    {
-        var p = Page("アイコン");
-        var flow = Flow();
-        flow.Controls.Add(new Label { Text = "ウィンドウとタスクバーに表示する .ico ファイルを選択します。", AutoSize = true, Padding = new Padding(4) });
-        flow.Controls.Add(Btn("アイコンを選択", ChooseIcon));
-        flow.Controls.Add(Btn("既定に戻す", () => { Icon = SystemIcons.Application; SaveIconPath(""); }));
-        p.Controls.Add(flow);
-        return p;
-    }
-
-    private void ChooseIcon()
-    {
-        using var d = new OpenFileDialog { Filter = "アイコンファイル (*.ico)|*.ico", Title = "アプリアイコンを選択" };
-        if (d.ShowDialog() != DialogResult.OK) return;
-        try
-        {
-            using var icon = new Icon(d.FileName);
-            Icon = (Icon)icon.Clone();
-            SaveIconPath(d.FileName);
-            MessageBox.Show("このツールウィンドウとタスクバーのアイコンを変更しました。\nEXEファイル自体のアイコンはビルド時の設定が必要です。", "アイコン");
-        }
-        catch (Exception ex) { MessageBox.Show(ex.Message, "アイコンを読み込めません"); }
-    }
-    private void SaveIconPath(string path)
-    {
-        Directory.CreateDirectory(settingsDir);
-        File.WriteAllText(Path.Combine(settingsDir, "utility-icon.txt"), path);
-    }
-    private void LoadSavedIcon()
-    {
-        try
-        {
-            string path = File.ReadAllText(Path.Combine(settingsDir, "utility-icon.txt"));
-            if (File.Exists(path)) using (var icon = new Icon(path)) Icon = (Icon)icon.Clone();
-        }
-        catch { }
-    }
-
-    private TabPage BuildRegistryTab()
-    {
-        var p = Page("レジストリ .reg 作成");
-        var flow = Flow();
-        registryType.Items.AddRange(new object[] { "文字列 (REG_SZ)", "DWORD (REG_DWORD)", "展開可能文字列 (REG_EXPAND_SZ)" });
-        registryType.SelectedIndex = 0;
-        flow.Controls.Add(new Label { Text = "レジストリキー（HKCU / HKLM など）", AutoSize = true });
-        flow.Controls.Add(registryKey);
-        flow.Controls.Add(new Label { Text = "値の名前", AutoSize = true }); flow.Controls.Add(registryName);
-        flow.Controls.Add(new Label { Text = "種類", AutoSize = true }); flow.Controls.Add(registryType);
-        flow.Controls.Add(new Label { Text = "データ", AutoSize = true }); flow.Controls.Add(registryValue);
-        flow.Controls.Add(Btn(".regファイルを作成", CreateRegistryFile));
-        flow.Controls.Add(new Label { Text = "※ この機能は .reg ファイルを作成するだけです。レジストリへの登録は実行しません。", AutoSize = true, ForeColor = Color.DarkRed });
-        p.Controls.Add(flow);
-        return p;
-    }
-    private void CreateRegistryFile()
-    {
-        string key = registryKey.Text.Trim();
-        string[] roots = { "HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE", "HKEY_CLASSES_ROOT", "HKEY_USERS", "HKEY_CURRENT_CONFIG" };
-        if (!roots.Any(x => key.Equals(x, StringComparison.OrdinalIgnoreCase) || key.StartsWith(x + @"\", StringComparison.OrdinalIgnoreCase)))
-        { MessageBox.Show("有効なレジストリルートを指定してください。"); return; }
-        string data = registryValue.Text;
-        string type = registryType.SelectedIndex switch { 1 => "dword:" + uint.Parse(data).ToString("x8"), 2 => "\"" + data.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"", _ => "\"" + data.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"" };
-        string valueName = registryName.Text.Length == 0 ? "@" : "\"" + registryName.Text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
-        string body = "Windows Registry Editor Version 5.00\r\n\r\n[" + key + "]\r\n" + valueName + "=" + type + "\r\n";
-        using var d = new SaveFileDialog { Filter = "レジストリファイル (*.reg)|*.reg", FileName = "MaruMover-Registry.reg" };
-        if (d.ShowDialog() == DialogResult.OK) File.WriteAllText(d.FileName, body, new UTF8Encoding(true));
-    }
-
+    private readonly TextBox downloadFolder = new() { Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"), Width = 380 };
     private TabPage BuildDownloadsTab()
     {
         var p = Page("ダウンロード自動仕分け");
-        var flow = Flow();
-        flow.Controls.Add(new Label { Text = "拡張子ごとにフォルダーへ移動します。実行前に一覧を確認できます。", AutoSize = true });
-        flow.Controls.Add(downloadFolder);
-        flow.Controls.Add(Btn("参照", () => downloadFolder.Text = PickFolder(downloadFolder.Text)));
-        flow.Controls.Add(Btn("仕分けプレビュー", () => SortDownloads(true)));
-        flow.Controls.Add(Btn("仕分け実行", () => SortDownloads(false)));
-        p.Controls.Add(flow);
-        return p;
+        var f = Flow();
+        f.Controls.Add(new Label { Text = "拡張子ごとにフォルダーへ移動します。", AutoSize = true });
+        f.Controls.Add(downloadFolder);
+        f.Controls.Add(Btn("参照", () => downloadFolder.Text = PickFolder(downloadFolder.Text)));
+        f.Controls.Add(Btn("プレビュー", () => SortDownloads(true)));
+        f.Controls.Add(Btn("仕分け実行", () => SortDownloads(false)));
+        p.Controls.Add(f); return p;
     }
     private void SortDownloads(bool preview)
     {
         string root = downloadFolder.Text;
         if (!Directory.Exists(root)) { MessageBox.Show("フォルダーが存在しません。"); return; }
-        var files = Directory.EnumerateFiles(root, "*", SearchOption.TopDirectoryOnly).ToArray();
-        var groups = files.GroupBy(f => CategoryFor(Path.GetExtension(f))).Where(g => g.Key.Length > 0).ToArray();
+        var groups = Directory.EnumerateFiles(root).GroupBy(f => CategoryFor(Path.GetExtension(f))).Where(g => g.Key.Length > 0).ToArray();
         string report = string.Join(Environment.NewLine, groups.Select(g => $"{g.Key}: {g.Count()} 件"));
-        if (preview) { MessageBox.Show(report.Length == 0 ? "仕分け対象はありません。" : report, "仕分けプレビュー"); return; }
-        if (groups.Sum(g => g.Count()) == 0) { MessageBox.Show("仕分け対象はありません。"); return; }
-        if (MessageBox.Show(report + "\n\nこの内容で移動しますか？", "確認", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (preview) { MessageBox.Show(report.Length == 0 ? "対象ファイルはありません。" : report, "仕分けプレビュー"); return; }
+        if (groups.Sum(g => g.Count()) == 0) return;
+        if (MessageBox.Show(report + "\n\nこの内容で移動しますか？", "確認", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
         int moved = 0, skipped = 0;
         foreach (var group in groups)
         {
-            string dir = Path.Combine(root, group.Key);
-            Directory.CreateDirectory(dir);
+            string dir = Path.Combine(root, group.Key); Directory.CreateDirectory(dir);
             foreach (string file in group)
             {
                 string target = Path.Combine(dir, Path.GetFileName(file));
-                if (File.Exists(target)) { skipped++; continue; }
-                try { File.Move(file, target); moved++; } catch { skipped++; }
+                try { if (File.Exists(target)) { skipped++; continue; } File.Move(file, target); moved++; } catch { skipped++; }
             }
         }
-        MessageBox.Show($"移動: {moved} 件\nスキップ: {skipped} 件", "仕分け完了");
+        MessageBox.Show($"移動: {moved} 件\nスキップ: {skipped} 件");
     }
     private static string CategoryFor(string ext) => ext.ToLowerInvariant() switch
     {
@@ -195,19 +104,22 @@ internal sealed class UtilityToolsForm : Form
         _ => ""
     };
 
+    private readonly TextBox imageSource = new() { Text = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), Width = 300 };
+    private readonly TextBox imageOutput = new() { Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Resized"), Width = 300 };
+    private readonly NumericUpDown imageWidth = new() { Minimum = 1, Maximum = 20000, Value = 1280, Width = 90 };
+    private readonly NumericUpDown imageHeight = new() { Minimum = 1, Maximum = 20000, Value = 720, Width = 90 };
+    private readonly ComboBox imageFormat = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100 };
+    private readonly CheckBox keepRatio = new() { Text = "縦横比を維持", Checked = true, AutoSize = true };
     private TabPage BuildImageTab()
     {
-        var p = Page("画像一括リサイズ・変換");
-        var flow = Flow();
+        var p = Page("画像一括リサイズ・変換"); var f = Flow();
         imageFormat.Items.AddRange(new object[] { "元の形式", "PNG", "JPEG", "BMP" }); imageFormat.SelectedIndex = 0;
-        flow.Controls.Add(new Label { Text = "入力フォルダー", AutoSize = true }); flow.Controls.Add(imageSource); flow.Controls.Add(Btn("参照", () => imageSource.Text = PickFolder(imageSource.Text)));
-        flow.Controls.Add(new Label { Text = "出力フォルダー", AutoSize = true }); flow.Controls.Add(imageOutput); flow.Controls.Add(Btn("参照", () => imageOutput.Text = PickFolder(imageOutput.Text)));
-        flow.Controls.Add(new Label { Text = "幅", AutoSize = true }); flow.Controls.Add(imageWidth);
-        flow.Controls.Add(new Label { Text = "高さ", AutoSize = true }); flow.Controls.Add(imageHeight);
-        flow.Controls.Add(keepRatio); flow.Controls.Add(new Label { Text = "出力形式", AutoSize = true }); flow.Controls.Add(imageFormat);
-        flow.Controls.Add(Btn("一括処理", ResizeImages));
-        p.Controls.Add(flow);
-        return p;
+        f.Controls.Add(new Label { Text = "入力", AutoSize = true }); f.Controls.Add(imageSource); f.Controls.Add(Btn("参照", () => imageSource.Text = PickFolder(imageSource.Text)));
+        f.Controls.Add(new Label { Text = "出力", AutoSize = true }); f.Controls.Add(imageOutput); f.Controls.Add(Btn("参照", () => imageOutput.Text = PickFolder(imageOutput.Text)));
+        f.Controls.Add(new Label { Text = "幅", AutoSize = true }); f.Controls.Add(imageWidth);
+        f.Controls.Add(new Label { Text = "高さ", AutoSize = true }); f.Controls.Add(imageHeight);
+        f.Controls.Add(keepRatio); f.Controls.Add(imageFormat); f.Controls.Add(Btn("一括処理", ResizeImages));
+        p.Controls.Add(f); return p;
     }
     private void ResizeImages()
     {
@@ -215,9 +127,8 @@ internal sealed class UtilityToolsForm : Form
         string[] files = Directory.EnumerateFiles(imageSource.Text).Where(f => new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff" }.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase)).ToArray();
         if (files.Length == 0) { MessageBox.Show("対応画像がありません。"); return; }
         if (Path.GetFullPath(imageSource.Text).TrimEnd('\\') == Path.GetFullPath(imageOutput.Text).TrimEnd('\\')) { MessageBox.Show("入力と出力は別フォルダーにしてください。"); return; }
-        if (MessageBox.Show($"{files.Length} 枚の画像を処理します。続行しますか？", "確認", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-        Directory.CreateDirectory(imageOutput.Text);
-        int ok = 0, fail = 0;
+        if (MessageBox.Show($"{files.Length} 枚を処理しますか？", "確認", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+        Directory.CreateDirectory(imageOutput.Text); int ok = 0, fail = 0;
         foreach (string file in files)
         {
             try
@@ -226,7 +137,7 @@ internal sealed class UtilityToolsForm : Form
                 int w = (int)imageWidth.Value, h = (int)imageHeight.Value;
                 if (keepRatio.Checked) { double scale = Math.Min((double)w / original.Width, (double)h / original.Height); w = Math.Max(1, (int)(original.Width * scale)); h = Math.Max(1, (int)(original.Height * scale)); }
                 using var bitmap = new Bitmap(w, h);
-                using (var g = Graphics.FromImage(bitmap)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality; g.DrawImage(original, 0, 0, w, h); }
+                using (var g = Graphics.FromImage(bitmap)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; g.DrawImage(original, 0, 0, w, h); }
                 string ext = imageFormat.SelectedIndex switch { 1 => ".png", 2 => ".jpg", 3 => ".bmp", _ => Path.GetExtension(file) };
                 ImageFormat fmt = ext.ToLowerInvariant() switch { ".png" => ImageFormat.Png, ".jpg" or ".jpeg" => ImageFormat.Jpeg, ".bmp" => ImageFormat.Bmp, ".gif" => ImageFormat.Gif, ".tif" or ".tiff" => ImageFormat.Tiff, _ => ImageFormat.Png };
                 string target = Path.Combine(imageOutput.Text, Path.GetFileNameWithoutExtension(file) + ext);
@@ -240,255 +151,301 @@ internal sealed class UtilityToolsForm : Form
 
     private TabPage BuildColorTab()
     {
-        var p = Page("カラーピッカー");
-        var flow = Flow();
-        flow.Controls.Add(selectedColor);
-        flow.Controls.Add(Btn("色を選択", () => { if (colorDialog.ShowDialog() == DialogResult.OK) { var c = colorDialog.Color; selectedColor.Text = $"#{c.R:X2}{c.G:X2}{c.B:X2}  RGB({c.R}, {c.G}, {c.B})"; selectedColor.BackColor = c; selectedColor.ForeColor = c.GetBrightness() < .5 ? Color.White : Color.Black; } }));
-        flow.Controls.Add(Btn("HEXをコピー", () => Clipboard.SetText(selectedColor.Text.Split(' ')[0])));
-        p.Controls.Add(flow);
-        return p;
+        var p = Page("スクリーンカラーピッカー"); var f = Flow();
+        f.Controls.Add(pickedColor);
+        f.Controls.Add(Btn("画面から色を取得（クリック）", PickScreenColor));
+        f.Controls.Add(Btn("HEXをコピー", () => Clipboard.SetText(pickedColor.Tag as string ?? "#FFFFFF")));
+        f.Controls.Add(new Label { Text = "画面全体を暗く表示します。色を取得したい位置をクリック、Escでキャンセルします。", AutoSize = true });
+        p.Controls.Add(f); return p;
+    }
+    private void PickScreenColor()
+    {
+        using var overlay = new ScreenSelectionOverlay(false);
+        if (overlay.ShowDialog(this) != DialogResult.OK || overlay.SelectedPoint is not Point point) return;
+        try
+        {
+            using var bmp = new Bitmap(1, 1);
+            using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(point, Point.Empty, new Size(1, 1));
+            Color c = bmp.GetPixel(0, 0);
+            string hex = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+            pickedColor.Text = $"{hex}  RGB({c.R}, {c.G}, {c.B})";
+            pickedColor.Tag = hex;
+            pickedColor.BackColor = c;
+            pickedColor.ForeColor = c.GetBrightness() < .5 ? Color.White : Color.Black;
+        }
+        catch (Exception ex) { MessageBox.Show("画面色を取得できませんでした。\n" + ex.Message); }
     }
 
+    private readonly CheckBox keepAwake = new() { Text = "スリープを一時的に抑止する", AutoSize = true };
+    private readonly Label sleepState = new() { AutoSize = true, Text = "無効" };
     private TabPage BuildSleepTab()
     {
-        var p = Page("一時スリープ抑止");
-        var flow = Flow(); flow.Controls.Add(keepAwake); flow.Controls.Add(sleepState);
-        flow.Controls.Add(new Label { Text = "Windowsの電源管理に一時的な実行要求を送ります。設定変更やレジストリ変更は行いません。", AutoSize = true });
-        p.Controls.Add(flow); return p;
+        var p = Page("一時スリープ抑止"); var f = Flow();
+        f.Controls.Add(keepAwake); f.Controls.Add(sleepState);
+        f.Controls.Add(new Label { Text = "このウィンドウを閉じると自動的に解除します。", AutoSize = true });
+        keepAwake.CheckedChanged += (_, _) => SetSleepInhibition(keepAwake.Checked);
+        p.Controls.Add(f); return p;
     }
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint SetThreadExecutionState(uint flags);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern uint SetThreadExecutionState(uint flags);
     private void SetSleepInhibition(bool enabled)
     {
         sleepEnabled = enabled;
         uint result = SetThreadExecutionState(enabled ? 0x80000002 : 0x80000000);
-        sleepState.Text = result == 0 ? "スリープ抑止：設定に失敗" : enabled ? "スリープ抑止：有効" : "スリープ抑止：無効";
+        sleepState.Text = result == 0 ? "設定失敗" : enabled ? "有効" : "無効";
     }
 
     private TabPage BuildOcrTab()
     {
-        var p = Page("画面テキスト抽出");
+        var p = Page("範囲選択OCR");
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var flow = Flow(); flow.Controls.Add(Btn("画面上のテキストを抽出", () => ExtractScreenText()));
-        flow.Controls.Add(Btn("抽出結果をコピー", () => { if (ocrText.Text.Length > 0) Clipboard.SetText(ocrText.Text); }));
-        layout.Controls.Add(flow, 0, 0); layout.Controls.Add(ocrText, 0, 1); p.Controls.Add(layout); return p;
+        var f = Flow();
+        f.Controls.Add(Btn("ドラッグして範囲を選択・OCR", async () => await CaptureAndRecognizeAsync()));
+        f.Controls.Add(Btn("結果をコピー", () => { if (ocrText.Text.Length > 0) Clipboard.SetText(ocrText.Text); }));
+        layout.Controls.Add(f, 0, 0); layout.Controls.Add(ocrText, 0, 1); p.Controls.Add(layout); return p;
     }
-    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
-    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc callback, IntPtr lParam);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int maxCount);
-    [DllImport("user32.dll")] private static extern int GetWindowTextLength(IntPtr hWnd);
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
-    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
-    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
-    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
-    private void ExtractScreenText()
+    private async Task CaptureAndRecognizeAsync()
     {
-        var lines = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        EnumWindows((window, _) =>
+        using var overlay = new ScreenSelectionOverlay(true);
+        if (overlay.ShowDialog(this) != DialogResult.OK || overlay.SelectedRectangle is not Rectangle rect) return;
+        try
         {
-            if (!IsWindowVisible(window) || !GetWindowRect(window, out var rect)) return true;
-            var screen = Screen.AllScreens.FirstOrDefault(s => s.Bounds.IntersectsWith(Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom)));
-            if (screen is null) return true;
-            AddWindowText(window, lines, seen);
-            EnumChildWindows(window, (child, _) => { AddWindowText(child, lines, seen); return true; }, IntPtr.Zero);
-            return true;
-        }, IntPtr.Zero);
-        ocrText.Text = lines.Count == 0
-            ? "取得できるウィンドウテキストがありませんでした。画像内の文字や独自描画UIは対象外です。"
-            : string.Join(Environment.NewLine, lines);
-    }
-
-    private static void AddWindowText(IntPtr handle, List<string> lines, HashSet<string> seen)
-    {
-        int length = Math.Clamp(GetWindowTextLength(handle), 0, 4096);
-        if (length == 0) return;
-        var buffer = new StringBuilder(length + 1);
-        GetWindowText(handle, buffer, buffer.Capacity);
-        string value = buffer.ToString().Trim();
-        if (value.Length > 0 && seen.Add(value)) lines.Add(value);
+            using var bitmap = new Bitmap(rect.Width, rect.Height, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bitmap)) g.CopyFromScreen(rect.Location, Point.Empty, rect.Size);
+            using var stream = new MemoryStream();
+            bitmap.Save(stream, ImageFormat.Png);
+            var random = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(random.GetOutputStreamAt(0)))
+            {
+                writer.WriteBytes(stream.ToArray());
+                await writer.StoreAsync();
+                await writer.FlushAsync();
+                writer.DetachStream();
+            }
+            random.Seek(0);
+            var decoder = await BitmapDecoder.CreateAsync(random);
+            using var software = await decoder.GetSoftwareBitmapAsync();
+            var engine = OcrEngine.TryCreateFromUserProfileLanguages();
+            if (engine is null) { ocrText.Text = "Windows OCRエンジンを利用できません。Windowsの言語設定にOCR対応言語を追加してください。"; return; }
+            var result = await engine.RecognizeAsync(software);
+            ocrText.Text = result.Text;
+            random.Dispose();
+        }
+        catch (Exception ex) { ocrText.Text = "OCRに失敗しました。\r\n" + ex; }
     }
 
     private TabPage BuildTopTab()
     {
-        var p = Page("最前面固定");
-        var flow = Flow(); flow.Controls.Add(alwaysOnTop);
-        flow.Controls.Add(new Label { Text = "有効にすると、このツールウィンドウを他のウィンドウより前面に表示します。", AutoSize = true });
-        p.Controls.Add(flow); return p;
+        var p = Page("指定ウィンドウの最前面固定");
+        windowList.Columns.Add("ウィンドウ", 360); windowList.Columns.Add("プロセス", 180); windowList.Columns.Add("状態", 100);
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var f = Flow();
+        f.Controls.Add(Btn("ウィンドウ一覧を更新", RefreshWindows));
+        f.Controls.Add(Btn("選択したウィンドウを最前面に固定", () => SetSelectedTopMost(true)));
+        f.Controls.Add(Btn("選択したウィンドウの固定を解除", () => SetSelectedTopMost(false)));
+        layout.Controls.Add(f, 0, 0); layout.Controls.Add(windowList, 0, 1); p.Controls.Add(layout); return p;
     }
+
+    private sealed record WindowEntry(IntPtr Handle, string Title, string ProcessName);
+    private readonly List<WindowEntry> windowEntries = new();
+    private void RefreshWindows()
+    {
+        windowList.Items.Clear(); windowEntries.Clear();
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd) || hwnd == Handle) return true;
+            int len = Math.Clamp(GetWindowTextLength(hwnd), 0, 2048);
+            if (len == 0) return true;
+            var sb = new StringBuilder(len + 1); GetWindowText(hwnd, sb, sb.Capacity);
+            string title = sb.ToString().Trim();
+            if (title.Length == 0) return true;
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            string process = "不明";
+            try { process = Process.GetProcessById((int)pid).ProcessName; } catch { }
+            windowEntries.Add(new WindowEntry(hwnd, title, process));
+            return true;
+        }, IntPtr.Zero);
+        foreach (var w in windowEntries)
+            windowList.Items.Add(new ListViewItem(new[] { w.Title, w.ProcessName, IsTopMost(w.Handle) ? "固定中" : "" }));
+    }
+    private void SetSelectedTopMost(bool enabled)
+    {
+        if (windowList.SelectedIndices.Count == 0) { MessageBox.Show("対象ウィンドウを選択してください。"); return; }
+        foreach (int index in windowList.SelectedIndices)
+        {
+            var w = windowEntries[index];
+            if (IsWindow(w.Handle)) SetWindowPos(w.Handle, enabled ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        RefreshWindows();
+    }
+    private static bool IsTopMost(IntPtr hwnd) => (GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    private const int GWL_EXSTYLE = -20, WS_EX_TOPMOST = 0x00000008;
+    private static readonly IntPtr HWND_TOPMOST = new(-1), HWND_NOTOPMOST = new(-2);
+    private const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOACTIVATE = 0x0010;
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int maxCount);
+    [DllImport("user32.dll")] private static extern int GetWindowTextLength(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hwnd, int index);
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
     private TabPage BuildVolumeTab()
     {
-        var p = Page("アプリ別音量");
+        var p = Page("Windowsアプリ別音量ミキサー");
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var flow = Flow(); flow.Controls.Add(Btn("音量セッションを更新", RefreshVolumeSessions));
-        layout.Controls.Add(flow, 0, 0); layout.Controls.Add(volumePanel, 0, 1); p.Controls.Add(layout);
-        return p;
+        var f = Flow();
+        f.Controls.Add(Btn("音量セッションを更新", RefreshVolumeSessions));
+        f.Controls.Add(new Label { Text = "Windowsのアプリ別音量セッションを直接変更します。", AutoSize = true });
+        layout.Controls.Add(f, 0, 0); layout.Controls.Add(volumePanel, 0, 1); p.Controls.Add(layout); return p;
     }
     private void RefreshVolumeSessions()
     {
         volumePanel.Controls.Clear();
         try
         {
-            foreach (var session in AudioSessions.GetSessions())
+            using var enumerator = new MMDeviceEnumerator();
+            using var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            var sessions = device.AudioSessionManager.Sessions;
+            for (int i = 0; i < sessions.Count; i++)
             {
-                var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Width = 760, Padding = new Padding(3) };
-                row.Controls.Add(new Label { Text = session.Name, Width = 230, AutoEllipsis = true, Padding = new Padding(0, 7, 0, 0) });
-                var slider = new TrackBar { Minimum = 0, Maximum = 100, Value = session.Volume, TickFrequency = 10, Width = 300 };
-                slider.Scroll += (_, _) => session.SetVolume(slider.Value);
-                var mute = new CheckBox { Text = "ミュート", Checked = session.Muted, AutoSize = true };
-                mute.CheckedChanged += (_, _) => session.SetMute(mute.Checked);
+                var session = sessions[i];
+                uint pid = session.GetProcessID;
+                string name;
+                try { name = pid == 0 ? "システム音声" : Process.GetProcessById((int)pid).ProcessName; } catch { name = "終了済みアプリ"; }
+                var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Width = 800, Padding = new Padding(3) };
+                row.Controls.Add(new Label { Text = name, Width = 190, AutoEllipsis = true, Padding = new Padding(0, 7, 0, 0) });
+                var slider = new TrackBar { Minimum = 0, Maximum = 100, Value = (int)Math.Round(session.SimpleAudioVolume.Volume * 100), TickFrequency = 10, Width = 330 };
+                slider.Scroll += (_, _) => { try { session.SimpleAudioVolume.Volume = slider.Value / 100f; } catch { } };
+                var mute = new CheckBox { Text = "ミュート", Checked = session.SimpleAudioVolume.Mute, AutoSize = true };
+                mute.CheckedChanged += (_, _) => { try { session.SimpleAudioVolume.Mute = mute.Checked; } catch { } };
                 row.Controls.Add(slider); row.Controls.Add(mute); volumePanel.Controls.Add(row);
             }
-            if (volumePanel.Controls.Count == 0) volumePanel.Controls.Add(new Label { Text = "音声を再生しているアプリが見つかりません。" });
+            if (sessions.Count == 0) volumePanel.Controls.Add(new Label { Text = "音声を再生しているアプリがありません。" });
         }
-        catch (Exception ex) { MessageBox.Show("音量セッションを取得できませんでした。\n" + ex.Message, "アプリ別音量"); }
+        catch (Exception ex) { MessageBox.Show("Windows音量セッションを取得できませんでした。\n" + ex.Message); }
     }
 
     private TabPage BuildNetworkTab()
     {
-        var p = Page("ネットワーク診断");
+        var p = Page("ネットワーク速度・接続診断");
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var output = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both };
-        var flow = Flow(); flow.Controls.Add(Btn("ワンクリック診断", async () => output.Text = await RunNetworkDiagnosticsAsync()));
-        flow.Controls.Add(Btn("結果をコピー", () => { if (output.Text.Length > 0) Clipboard.SetText(output.Text); }));
-        layout.Controls.Add(flow, 0, 0); layout.Controls.Add(output, 0, 1); p.Controls.Add(layout); return p;
+        var f = Flow();
+        f.Controls.Add(Btn("速度・Ping・阿部寛のホームページを測定", async () =>
+        {
+            networkOutput.Text = "測定中です。ダウンロード／アップロードで数MBの通信を行います...";
+            networkOutput.Text = await RunNetworkDiagnosticsAsync();
+        }));
+        f.Controls.Add(Btn("結果をコピー", () => { if (networkOutput.Text.Length > 0) Clipboard.SetText(networkOutput.Text); }));
+        layout.Controls.Add(f, 0, 0); layout.Controls.Add(networkOutput, 0, 1); p.Controls.Add(layout); return p;
     }
     private static async Task<string> RunNetworkDiagnosticsAsync()
     {
         var sb = new StringBuilder();
-        sb.AppendLine("=== ネットワーク診断 ===").AppendLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-        try { sb.AppendLine("DNS: " + string.Join(", ", (await System.Net.Dns.GetHostAddressesAsync("github.com")).Select(address => address.ToString()))); }
-        catch (Exception ex) { sb.AppendLine("DNS失敗: " + ex.Message); }
+        sb.AppendLine("=== ネットワーク測定 ===").AppendLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+        using var client = new HttpClient(new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.None }) { Timeout = TimeSpan.FromSeconds(30) };
         try
         {
-            using var ping = new System.Net.NetworkInformation.Ping();
-            var reply = await ping.SendPingAsync("1.1.1.1", 3000);
-            sb.AppendLine($"外部疎通: {reply.Status} ({reply.RoundtripTime} ms)");
+            const int bytes = 8 * 1024 * 1024;
+            var sw = Stopwatch.StartNew();
+            using var response = await client.GetAsync($"https://speed.cloudflare.com/__down?bytes={bytes}", HttpCompletionOption.ResponseHeadersRead);
+            response.EnsureSuccessStatusCode();
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            byte[] buffer = new byte[64 * 1024]; long received = 0; int read;
+            while ((read = await stream.ReadAsync(buffer)) > 0) received += read;
+            sw.Stop();
+            sb.AppendLine($"ダウンロード: {received / 1024d / 1024d:0.00} MiB / {sw.Elapsed.TotalSeconds:0.00} 秒 / {received * 8d / sw.Elapsed.TotalSeconds / 1_000_000d:0.00} Mbps");
+        }
+        catch (Exception ex) { sb.AppendLine("ダウンロード測定失敗: " + ex.Message); }
+        try
+        {
+            byte[] payload = new byte[2 * 1024 * 1024];
+            Random.Shared.NextBytes(payload);
+            var sw = Stopwatch.StartNew();
+            using var content = new ByteArrayContent(payload);
+            using var response = await client.PostAsync("https://speed.cloudflare.com/__up", content);
+            response.EnsureSuccessStatusCode();
+            sw.Stop();
+            sb.AppendLine($"アップロード: {payload.Length / 1024d / 1024d:0.00} MiB / {sw.Elapsed.TotalSeconds:0.00} 秒 / {payload.Length * 8d / sw.Elapsed.TotalSeconds / 1_000_000d:0.00} Mbps");
+        }
+        catch (Exception ex) { sb.AppendLine("アップロード測定失敗: " + ex.Message); }
+        try
+        {
+            using var ping = new Ping();
+            var times = new List<long>();
+            for (int i = 0; i < 4; i++) { var reply = await ping.SendPingAsync("abehiroshi.la.coocan.jp", 4000); if (reply.Status == IPStatus.Success) times.Add(reply.RoundtripTime); }
+            sb.AppendLine(times.Count == 0 ? "Ping: 応答なし（ICMPが遮断されている可能性があります）" : $"Ping（阿部寛のホームページのホスト）: 平均 {times.Average():0.0} ms / 最小 {times.Min()} ms / 最大 {times.Max()} ms");
         }
         catch (Exception ex) { sb.AppendLine("Ping失敗: " + ex.Message); }
         try
         {
-            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-            using var response = await client.GetAsync("https://www.microsoft.com", HttpCompletionOption.ResponseHeadersRead);
-            sb.AppendLine($"HTTPS: {(int)response.StatusCode} {response.ReasonPhrase}");
+            var sw = Stopwatch.StartNew();
+            using var response = await client.GetAsync("http://abehiroshi.la.coocan.jp/", HttpCompletionOption.ResponseHeadersRead);
+            sw.Stop();
+            sb.AppendLine($"阿部寛のホームページ: HTTP {(int)response.StatusCode} / 応答時間 {sw.Elapsed.TotalMilliseconds:0} ms / {(response.RequestMessage?.RequestUri?.ToString() ?? "")}");
         }
-        catch (Exception ex) { sb.AppendLine("HTTPS失敗: " + ex.Message); }
-        try
-        {
-            var psi = new ProcessStartInfo("ipconfig", "/all") { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
-            using var process = Process.Start(psi)!;
-            string text = await process.StandardOutput.ReadToEndAsync(); await process.WaitForExitAsync();
-            sb.AppendLine().AppendLine("=== IP設定 ===").AppendLine(text);
-        }
-        catch (Exception ex) { sb.AppendLine("IP情報取得失敗: " + ex.Message); }
+        catch (Exception ex) { sb.AppendLine("阿部寛のホームページ測定失敗: " + ex.Message); }
+        sb.AppendLine().AppendLine("※速度測定はCloudflareのテストサーバーを使用。Pingは対象ホストのICMP応答に依存します。");
         return sb.ToString();
     }
-}
 
-internal sealed class AudioSession
-{
-    private readonly ISimpleAudioVolume volume;
-    public string Name { get; }
-    public int Volume => (int)Math.Round(GetVolume() * 100);
-    public bool Muted => GetMute();
-    internal AudioSession(string name, ISimpleAudioVolume volume) { Name = name; this.volume = volume; }
-    private float GetVolume() { volume.GetMasterVolume(out float v); return v; }
-    private bool GetMute() { volume.GetMute(out bool v); return v; }
-    public void SetVolume(int value) => volume.SetMasterVolume(Math.Clamp(value, 0, 100) / 100f, Guid.Empty);
-    public void SetMute(bool value) => volume.SetMute(value, Guid.Empty);
-}
-
-internal static class AudioSessions
-{
-    public static List<AudioSession> GetSessions()
+    private sealed class ScreenSelectionOverlay : Form
     {
-        var result = new List<AudioSession>();
-        var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-        enumerator.GetDefaultAudioEndpoint(0, 0, out IMMDevice device);
-        Guid iid = typeof(IAudioSessionManager2).GUID;
-        device.Activate(ref iid, 23, IntPtr.Zero, out object managerObject);
-        var manager = (IAudioSessionManager2)managerObject;
-        manager.GetSessionEnumerator(out IAudioSessionEnumerator sessions);
-        sessions.GetCount(out int count);
-        for (int i = 0; i < count; i++)
+        private readonly bool rectangleMode;
+        private Point start, current;
+        private bool dragging;
+        public Point? SelectedPoint { get; private set; }
+        public Rectangle? SelectedRectangle { get; private set; }
+        public ScreenSelectionOverlay(bool rectangleMode)
         {
-            sessions.GetSession(i, out IAudioSessionControl control);
-            var control2 = (IAudioSessionControl2)control;
-            control2.GetProcessId(out uint pid);
-            string name;
-            try { name = Process.GetProcessById((int)pid).ProcessName; } catch { name = "システム音声"; }
-            Guid simpleIid = typeof(ISimpleAudioVolume).GUID;
-            Marshal.QueryInterface(Marshal.GetIUnknownForObject(control), ref simpleIid, out IntPtr ptr);
-            try
+            this.rectangleMode = rectangleMode;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual;
+            Bounds = SystemInformation.VirtualScreen;
+            BackColor = Color.Black; Opacity = 0.28; Cursor = Cursors.Cross; DoubleBuffered = true;
+            KeyPreview = true;
+            MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) { start = e.Location; current = e.Location; dragging = true; Capture = true; } };
+            MouseMove += (_, e) => { if (dragging) { current = e.Location; Invalidate(); } };
+            MouseUp += (_, e) =>
             {
-                var simple = (ISimpleAudioVolume)Marshal.GetObjectForIUnknown(ptr);
-                result.Add(new AudioSession(name, simple));
-            }
-            finally { Marshal.Release(ptr); }
+                if (!dragging || e.Button != MouseButtons.Left) return;
+                current = e.Location; dragging = false; Capture = false;
+                if (rectangleMode)
+                {
+                    var r = Normalize(start, current);
+                    if (r.Width > 2 && r.Height > 2) { SelectedRectangle = new Rectangle(r.X + Bounds.X, r.Y + Bounds.Y, r.Width, r.Height); DialogResult = DialogResult.OK; Close(); }
+                }
+                else { SelectedPoint = new Point(e.X + Bounds.X, e.Y + Bounds.Y); DialogResult = DialogResult.OK; Close(); }
+            };
+            KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); } };
         }
-        return result;
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            string instruction = rectangleMode ? "ドラッグしてOCRする範囲を選択  /  Escでキャンセル" : "色を取得する場所をクリック  /  Escでキャンセル";
+            using var font = new Font("Segoe UI", 16, FontStyle.Bold);
+            using var brush = new SolidBrush(Color.White);
+            e.Graphics.DrawString(instruction, font, brush, 24, 24);
+            if (dragging && rectangleMode)
+            {
+                var r = Normalize(start, current);
+                using var pen = new Pen(Color.Lime, 2);
+                e.Graphics.DrawRectangle(pen, r);
+                using var fill = new SolidBrush(Color.FromArgb(35, Color.Lime));
+                e.Graphics.FillRectangle(fill, r);
+            }
+        }
+        private static Rectangle Normalize(Point a, Point b) => Rectangle.FromLTRB(Math.Min(a.X,b.X), Math.Min(a.Y,b.Y), Math.Max(a.X,b.X), Math.Max(a.Y,b.Y));
     }
-}
 
-[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
-internal class MMDeviceEnumerator { }
-[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-internal interface IMMDeviceEnumerator
-{
-    int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
-    int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice endpoint);
-    int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
-}
-[ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-internal interface IMMDevice
-{
-    int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object instance);
-}
-[ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-internal interface IAudioSessionManager2
-{
-    int GetAudioSessionControl(IntPtr guid, int flags, out IntPtr control);
-    int GetSimpleAudioVolume(IntPtr guid, int flags, out IntPtr volume);
-    int GetSessionEnumerator(out IAudioSessionEnumerator sessionEnum);
-}
-[ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-internal interface IAudioSessionEnumerator
-{
-    int GetCount(out int count);
-    int GetSession(int index, out IAudioSessionControl session);
-}
-[ComImport, Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-internal interface IAudioSessionControl
-{
-    int GetState(out int state);
-    int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string name);
-    int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string name, ref Guid context);
-    int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string path);
-    int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string path, ref Guid context);
-    int GetGroupingParam(out Guid grouping);
-    int SetGroupingParam(ref Guid grouping, ref Guid context);
-    int RegisterAudioSessionNotification(IntPtr notification);
-    int UnregisterAudioSessionNotification(IntPtr notification);
-}
-[ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-internal interface IAudioSessionControl2 : IAudioSessionControl
-{
-    int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
-    int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
-    int GetProcessId(out uint processId);
-    int IsSystemSoundsSession();
-    int SetDuckingPreference(bool optOut);
-}
-[ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-internal interface ISimpleAudioVolume
-{
-    int SetMasterVolume(float level, Guid eventContext);
-    int GetMasterVolume(out float level);
-    int SetMute(bool mute, Guid eventContext);
-    int GetMute(out bool mute);
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { if (sleepEnabled) SetSleepInhibition(false); }
+        base.Dispose(disposing);
+    }
 }
