@@ -362,7 +362,7 @@ internal sealed class UtilityToolsForm : Form
     {
         var sb = new StringBuilder();
         sb.AppendLine("=== ネットワーク診断 ===").AppendLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-        try { sb.AppendLine("DNS: " + string.Join(", ", await System.Net.Dns.GetHostAddressesAsync("github.com"))); }
+        try { sb.AppendLine("DNS: " + string.Join(", ", (await System.Net.Dns.GetHostAddressesAsync("github.com")).Select(address => address.ToString()))); }
         catch (Exception ex) { sb.AppendLine("DNS失敗: " + ex.Message); }
         try
         {
