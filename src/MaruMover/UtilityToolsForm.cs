@@ -12,6 +12,7 @@ namespace MaruMover;
 
 internal sealed class UtilityToolsForm : Form
 {
+    private MMDevice? audioDevice;
     private readonly FlowLayoutPanel volumePanel = new() { Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
     private readonly TextBox ocrText = new() { Multiline = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both };
     private readonly Label pickedColor = new() { AutoSize = true, Padding = new Padding(8), Text = "画面上をクリックして色を取得" };
@@ -214,7 +215,7 @@ internal sealed class UtilityToolsForm : Form
             using (var g = Graphics.FromImage(bitmap)) g.CopyFromScreen(rect.Location, Point.Empty, rect.Size);
             using var stream = new MemoryStream();
             bitmap.Save(stream, ImageFormat.Png);
-            var random = new InMemoryRandomAccessStream();
+            using var random = new InMemoryRandomAccessStream();
             using (var writer = new DataWriter(random.GetOutputStreamAt(0)))
             {
                 writer.WriteBytes(stream.ToArray());
@@ -229,7 +230,6 @@ internal sealed class UtilityToolsForm : Form
             if (engine is null) { ocrText.Text = "Windows OCRエンジンを利用できません。Windowsの言語設定にOCR対応言語を追加してください。"; return; }
             var result = await engine.RecognizeAsync(software);
             ocrText.Text = result.Text;
-            random.Dispose();
         }
         catch (Exception ex) { ocrText.Text = "OCRに失敗しました。\r\n" + ex; }
     }
@@ -308,9 +308,10 @@ internal sealed class UtilityToolsForm : Form
         volumePanel.Controls.Clear();
         try
         {
+            audioDevice?.Dispose();
             using var enumerator = new MMDeviceEnumerator();
-            using var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-            var sessions = device.AudioSessionManager.Sessions;
+            audioDevice = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            var sessions = audioDevice.AudioSessionManager.Sessions;
             for (int i = 0; i < sessions.Count; i++)
             {
                 var session = sessions[i];
@@ -445,7 +446,7 @@ internal sealed class UtilityToolsForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { if (sleepEnabled) SetSleepInhibition(false); }
+        if (disposing) { if (sleepEnabled) SetSleepInhibition(false); audioDevice?.Dispose(); audioDevice=null; }
         base.Dispose(disposing);
     }
 }
