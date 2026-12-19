@@ -12,7 +12,7 @@ internal sealed class MainForm : Form
     readonly TextBox log=new(){Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill};
     readonly Label status=new(){AutoSize=true,Text="移動元と移動先を指定してください。"};
     readonly Button preview=new(){Text="プレビュー",AutoSize=true}, swapPaths=new(){Text="入れ替え",AutoSize=true}, openDestination=new(){Text="移動先を開く",AutoSize=true};
-    readonly Button utilities=new(){Text="便利ツール",AutoSize=true}, appIcon=new(){Text="アイコン設定",AutoSize=true};
+    readonly Button utilities=new(){Text="便利ツール",AutoSize=true}, appIcon=new(){Text="アプリアイコン",AutoSize=true};
     readonly Button run=new(){Text="実行",AutoSize=true}, undo=new(){Text="元に戻す (0/10)",AutoSize=true,Enabled=false}, update=new(){Text="アップデート確認",AutoSize=true};
     readonly ProgressBar bar=new(){Dock=DockStyle.Fill,Visible=false};
     readonly ComboBox language=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=190};
@@ -187,10 +187,10 @@ internal sealed class MainForm : Form
         Close();
     }
 
-    string AppIconFile=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MaruMover","app-icon.txt");
+    string AppIconFile=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MaruMover","app.ico");
     void LoadAppIcon()
     {
-        try{string path=File.ReadAllText(AppIconFile);if(File.Exists(path))using(var icon=new Icon(path))Icon=(Icon)icon.Clone();}catch{}
+        try{if(File.Exists(AppIconFile))using(var icon=new Icon(AppIconFile))Icon=(Icon)icon.Clone();}catch{}
     }
     void ChooseAppIcon()
     {
@@ -199,10 +199,10 @@ internal sealed class MainForm : Form
         try
         {
             using var icon=new Icon(d.FileName);
+            Directory.CreateDirectory(Path.GetDirectoryName(AppIconFile)!);
+            File.Copy(d.FileName,AppIconFile,true);
             Icon=(Icon)icon.Clone();
             trayIcon.Icon=(Icon)icon.Clone();
-            Directory.CreateDirectory(Path.GetDirectoryName(AppIconFile)!);
-            File.WriteAllText(AppIconFile,d.FileName);
             status.Text="ウィンドウとタスクバーのアイコンを変更しました。";
         }
         catch(Exception ex){MessageBox.Show(ex.Message,"アイコン設定");}
