@@ -10,6 +10,7 @@ internal sealed class MainForm : Form
     readonly RadioButton dirHeading=new(){Text="元ディレクトリ名で区切る",Checked=true}, contentHeading=new(){Text="内容から見出しを生成"};
     readonly TextBox log=new(){Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill};
     readonly Label status=new(){AutoSize=true,Text="移動元と移動先を指定してください。"};
+    readonly Button preview=new(){Text="プレビュー",AutoSize=true}, swapPaths=new(){Text="入れ替え",AutoSize=true}, openDestination=new(){Text="移動先を開く",AutoSize=true};
     readonly Button run=new(){Text="実行",AutoSize=true}, undo=new(){Text="元に戻す (0/10)",AutoSize=true,Enabled=false}, update=new(){Text="アップデート確認",AutoSize=true};
     readonly ProgressBar bar=new(){Dock=DockStyle.Fill,Visible=false};
     readonly ComboBox language=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=190};
@@ -42,7 +43,7 @@ internal sealed class MainForm : Form
                 }
             };
         }
-        run.Click+=async(_,_)=>await ExecuteAsync(); undo.Click+=(_,_)=>UndoLast(); update.Click+=async(_,_)=>await CheckUpdateAsync(true);
+        run.Click+=async(_,_)=>await ExecuteAsync(); preview.Click+=(_,_)=>PreviewFiles(); swapPaths.Click+=(_,_)=>{(source.Text,destination.Text)=(destination.Text,source.Text);}; openDestination.Click+=(_,_)=>OpenDestination(); undo.Click+=(_,_)=>UndoLast(); update.Click+=async(_,_)=>await CheckUpdateAsync(true);
         language.SelectedIndexChanged+=(_,_)=>{if(language.SelectedItem is LanguageOption item){Localization.SetLanguage(item.Name);ApplyLanguage();}};
         Shown+=async(_,_)=>await CheckUpdateAsync(false);
         UpdateUndoButton();
@@ -84,9 +85,9 @@ internal sealed class MainForm : Form
         foreach(var c in Localization.GetLanguages()) language.Items.Add(new LanguageOption(c.Name,c.NativeName));
         var preferred=language.Items.Cast<LanguageOption>().FirstOrDefault(x=>x.Name.StartsWith(Localization.CurrentLanguage,StringComparison.OrdinalIgnoreCase));
         if(preferred is not null)language.SelectedItem=preferred;
-        buttons.Controls.Add(run);buttons.Controls.Add(undo);buttons.Controls.Add(update);buttons.Controls.Add(language);
+        buttons.Controls.Add(run);buttons.Controls.Add(preview);buttons.Controls.Add(swapPaths);buttons.Controls.Add(openDestination);buttons.Controls.Add(undo);buttons.Controls.Add(update);buttons.Controls.Add(language);
         grid.Controls.Add(buttons,0,6);grid.SetColumnSpan(buttons,3);Controls.Add(grid);
-        foreach(var b in new[]{run,undo,update}){b.FlatStyle=FlatStyle.Flat;b.BackColor=Color.White;b.Padding=new Padding(8,4,8,4);b.FlatAppearance.BorderColor=Color.FromArgb(210,218,228);}
+        foreach(var b in new[]{run,preview,swapPaths,openDestination,undo,update}){b.FlatStyle=FlatStyle.Flat;b.BackColor=Color.White;b.Padding=new Padding(8,4,8,4);b.FlatAppearance.BorderColor=Color.FromArgb(210,218,228);}
         log.BackColor=Color.White;log.BorderStyle=BorderStyle.FixedSingle;
     }
     void AddPath(TableLayoutPanel grid,int row,string title,TextBox box)
