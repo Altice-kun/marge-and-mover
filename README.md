@@ -19,8 +19,8 @@ GitHub Actionsのワークフロー `.github/workflows/release.yml` を使用し
 バージョンを更新したら、プロジェクトの `<Version>` を変更してタグを作成・pushします。
 
 ```powershell
-git tag v1.0.1
-git push origin v1.0.1
+git tag v1.0.2
+git push origin v1.0.2
 ```
 
 ActionsがWindows用のインストーラー `MaruMover-Setup-win-x64.exe` と、ポータブル版 `MaruMover-win-x64.zip` を生成します。タグをpushすると両方をGitHub Releaseに添付します。Actionsの「Build and publish Windows app」から手動実行した場合は、成果物をArtifactsからダウンロードできます。
@@ -96,7 +96,7 @@ ActionsがWindows用のインストーラー `MaruMover-Setup-win-x64.exe` と�
 - ネットワーク診断はCloudflareテストサーバーでダウンロード・アップロード速度を測定し、阿部寛のホームページのホストへのPingとHTTP応答時間を計測します。
 - リソースゲージは通知領域メニューから表示・非表示を切り替えます。全画面アプリ中はゲージのみを自動抑制します。
 
-## v1.0.1 追加機能
+## v1.0.2 追加機能
 
 - アップデート確認・ダウンロード中に専用ウィンドウを表示し、状態表示とキャンセルに対応。
 - 「追加機能10選」画面を追加:
