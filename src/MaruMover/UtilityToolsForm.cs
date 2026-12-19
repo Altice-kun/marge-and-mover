@@ -4,9 +4,7 @@ using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
 using NAudio.CoreAudioApi;
-using Windows.Graphics.Imaging;
-using Windows.Media.Ocr;
-using Windows.Storage.Streams;
+using Tesseract;
 
 namespace MaruMover;
 
@@ -213,23 +211,16 @@ internal sealed class UtilityToolsForm : Form
         {
             using var bitmap = new Bitmap(rect.Width, rect.Height, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bitmap)) g.CopyFromScreen(rect.Location, Point.Empty, rect.Size);
-            using var stream = new MemoryStream();
-            bitmap.Save(stream, ImageFormat.Png);
-            using var random = new InMemoryRandomAccessStream();
-            using (var writer = new DataWriter(random.GetOutputStreamAt(0)))
+            string tessdata = Path.Combine(AppContext.BaseDirectory, "tessdata");
+            if (!File.Exists(Path.Combine(tessdata, "jpn.traineddata")) || !File.Exists(Path.Combine(tessdata, "eng.traineddata")))
             {
-                writer.WriteBytes(stream.ToArray());
-                await writer.StoreAsync();
-                await writer.FlushAsync();
-                writer.DetachStream();
+                ocrText.Text = "OCR言語データが見つかりません。アプリを再インストールするか、tessdataフォルダーを確認してください。";
+                return;
             }
-            random.Seek(0);
-            var decoder = await BitmapDecoder.CreateAsync(random);
-            using var software = await decoder.GetSoftwareBitmapAsync();
-            var engine = OcrEngine.TryCreateFromUserProfileLanguages();
-            if (engine is null) { ocrText.Text = "Windows OCRエンジンを利用できません。Windowsの言語設定にOCR対応言語を追加してください。"; return; }
-            var result = await engine.RecognizeAsync(software);
-            ocrText.Text = result.Text;
+            using var engine = new TesseractEngine(tessdata, "jpn+eng", EngineMode.Default);
+            using var pix = PixConverter.ToPix(bitmap);
+            using var page = engine.Process(pix);
+            ocrText.Text = page.GetText();
         }
         catch (Exception ex) { ocrText.Text = "OCRに失敗しました。\r\n" + ex; }
     }
