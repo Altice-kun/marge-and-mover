@@ -205,6 +205,6 @@ internal sealed class ExtraToolsForm : Form
             for (int i=0;i<count;i++) { string x=i<a.Length?a[i]:""; string y=i<b.Length?b[i]:""; if (x!=y) sb.AppendLine($"行 {i+1}: - {x}").AppendLine($"       + {y}"); }
             output.Text = sb.Length==0 ? "差分はありません。" : sb.ToString();
         }));
-        layout.Controls.Add(f,0,1); p.Controls.Add(layout); return p;
+        p.Controls.Add(layout); p.Controls.Add(f); f.BringToFront(); return p;
     }
 }
