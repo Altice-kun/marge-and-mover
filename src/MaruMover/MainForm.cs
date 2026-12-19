@@ -98,7 +98,7 @@ internal sealed class MainForm : Form
     void PreviewFiles()
     {
         if(!Directory.Exists(source.Text)){MessageBox.Show("移動元フォルダーを選択してください。");return;}
-        string[] exts=extensions.Text.Split(new[]{',',';',' ','\\t','\\r','\\n'},StringSplitOptions.RemoveEmptyEntries).Select(x=>x.StartsWith('.')?x:"."+x).ToArray();
+        string[] exts=extensions.Text.Split(new[]{',',';',' ','\t','\r','\n'},StringSplitOptions.RemoveEmptyEntries).Select(x=>x.StartsWith('.')?x:"."+x).ToArray();
         if(exts.Length==0){MessageBox.Show("拡張子を入力してください。");return;}
         try
         {
