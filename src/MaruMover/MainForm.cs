@@ -271,7 +271,7 @@ internal sealed class MainForm : Form
         var preferred=language.Items.Cast<LanguageOption>().FirstOrDefault(x=>x.Name.StartsWith(Localization.CurrentLanguage,StringComparison.OrdinalIgnoreCase));
         if(preferred is not null)language.SelectedItem=preferred;
         buttons.Controls.Add(run);buttons.Controls.Add(utilities);buttons.Controls.Add(preview);buttons.Controls.Add(swapPaths);buttons.Controls.Add(undo);buttons.Controls.Add(language);
-        grid.Controls.Add(buttons,0,6);grid.SetColumnSpan(buttons,3);Controls.Add(grid);
+        grid.Controls.Add(buttons,0,6);grid.SetColumnSpan(buttons,3);Controls.Add(grid);menuBar.BringToFront();
         foreach(var b in new[]{run,utilities,preview,swapPaths,undo}){b.FlatStyle=FlatStyle.Flat;b.BackColor=Color.White;b.Padding=new Padding(8,4,8,4);b.FlatAppearance.BorderColor=Color.FromArgb(210,218,228);}
         run.BackColor=Color.FromArgb(35,112,210);run.ForeColor=Color.White;run.FlatAppearance.BorderColor=run.BackColor;
         log.BackColor=Color.White;log.BorderStyle=BorderStyle.FixedSingle;
