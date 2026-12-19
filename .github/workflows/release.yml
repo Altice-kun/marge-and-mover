@@ -47,6 +47,13 @@ jobs:
             $version = "1.0.0-dev.$env:GITHUB_RUN_NUMBER"
           }
           "APP_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Download Japanese and English OCR models
+        shell: pwsh
+        run: |
+          $dir = "src/MaruMover/tessdata"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/refs/heads/main/jpn.traineddata" -OutFile "$dir/jpn.traineddata"
+          Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/refs/heads/main/eng.traineddata" -OutFile "$dir/eng.traineddata"
       - name: Publish self-contained Windows application
         run: dotnet publish src/MaruMover/MaruMover.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=${{ env.APP_VERSION }}
       - name: Install Inno Setup
