@@ -1,15 +1,41 @@
-## まとめるくんと移すくん
+# まとめるくんと移すくん
 
-本プログラムは、移動元と移動先を指定して移動したりまとめたりすることができるプログラムです。
-移動先と移動元が同じ場合は自動でまとめるモードになります。(※ (1)も対象です )
+Windows向け C# / .NET 8 WinForms アプリケーションです。
 
-## Before <br>
-<img width="604" height="503" alt="image" src="https://github.com/user-attachments/assets/59b5d02c-7e1f-4502-a066-9beeafdefa36" />
+## 開発
+- Windows 10 / 11 x64
+- Visual Studio Community 2022
+- .NET 8 SDK（.NET デスクトップ開発）
 
-## After
-<img width="616" height="523" alt="image" src="https://github.com/user-attachments/assets/ba8b19b4-ee73-4e9e-8081-7afd121ff7e7" />
+ソリューションではなく `src/MaruMover/MaruMover.csproj` を開いて実行してください。
 
-## UI
-<img width="822" height="691" alt="image" src="https://github.com/user-attachments/assets/d3aabf9e-c3bf-40ec-8c7e-d0ca6a60beaa" />
-<img width="381" height="223" alt="image" src="https://github.com/user-attachments/assets/d8762378-434f-4b0d-afb4-16101cc115e9" />
-<img width="448" height="165" alt="image" src="https://github.com/user-attachments/assets/8592455a-250c-4dcc-a5d4-8c09cf242fd4" />
+## EXEを手動発行
+```powershell
+dotnet publish src/MaruMover/MaruMover.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+```
+
+## GitHub Releasesによる更新
+GitHub Actionsのワークフロー `.github/workflows/release.yml` を使用します。
+バージョンを更新したら、プロジェクトの `<Version>` を変更してタグを作成・pushします。
+
+```powershell
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+ActionsがWindows用EXEを発行し、`MaruMover-win-x64.zip` をReleaseに添付します。
+アプリ起動時と「アップデート確認」から最新Releaseを確認できます。
+
+## 現在の実装
+- 拡張子指定による移動 / コピー
+- サブフォルダー検索
+- 移動元＝移動先の自動まとめモード
+- `name (1).md` 形式の連番ファイル検出
+- テキスト結合と区切り見出し
+- 処理進捗表示
+- GitHub Releases更新確認・ダウンロード・適用
+
+## 注意
+この初期版はソースコード段階です。Windows上でのビルド・実動作確認が必要です。
+ファイル操作は必ずテスト用フォルダーで確認し、重要なファイルは事前にバックアップしてください。
+Release ZIPはこのリポジトリのGitHub Actionsが生成したものだけを使用してください。
