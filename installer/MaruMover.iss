@@ -12,6 +12,8 @@ AppPublisher=Altice-kun
 DefaultDirName={autopf}\MaruMover
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
+UsePreviousAppDir=yes
+UsePreviousGroup=yes
 OutputDir=..\artifacts
 OutputBaseFilename=MaruMover-Setup-win-x64
 ArchitecturesInstallIn64BitMode=x64
@@ -23,6 +25,7 @@ WizardStyle=modern
 UninstallDisplayIcon={app}\{#MyAppExeName}
 CloseApplications=yes
 RestartApplications=no
+Uninstallable=yes
 
 [Languages]
 Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
@@ -39,3 +42,20 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "アプリを起動する"; Flags: postinstall nowait skipifsilent
+
+[Code]
+procedure InitializeWizard();
+var
+  ExistingVersion: string;
+  UninstallKey: string;
+begin
+  UninstallKey := 'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{D8D3E08A-2E5B-4B8E-9A8B-1D45B3F5A901}_is1';
+  ExistingVersion := '';
+  if RegQueryStringValue(HKLM64, UninstallKey, 'DisplayVersion', ExistingVersion) then
+  begin
+    WizardForm.WelcomeLabel2.Caption :=
+      'このアプリは既にインストールされています（バージョン ' + ExistingVersion + '）。' + #13#10#13#10 +
+      '既存の設定とインストール先を引き継いで更新または修復します。' + #13#10 +
+      '続行するとアプリケーションのファイルが置き換えられます。';
+  end;
+end;
