@@ -95,6 +95,36 @@ internal sealed class MainForm : Form
         var caption=title=="移動元"?sourceLabel:destinationLabel;caption.Text=title;grid.Controls.Add(caption,0,row);box.Dock=DockStyle.Fill;grid.Controls.Add(box,1,row);
         var b=new Button{Text="参照...",AutoSize=true};b.Click+=(_,_)=>{using var d=new FolderBrowserDialog();if(d.ShowDialog()==DialogResult.OK)box.Text=d.SelectedPath;};grid.Controls.Add(b,2,row);
     }
+    void PreviewFiles()
+    {
+        if(!Directory.Exists(source.Text)){MessageBox.Show("移動元フォルダーを選択してください。");return;}
+        string[] exts=extensions.Text.Split(new[]{',',';',' ','\\t','\\r','\\n'},StringSplitOptions.RemoveEmptyEntries).Select(x=>x.StartsWith('.')?x:"."+x).ToArray();
+        if(exts.Length==0){MessageBox.Show("拡張子を入力してください。");return;}
+        try
+        {
+            var option=recursive.Checked?SearchOption.AllDirectories:SearchOption.TopDirectoryOnly;
+            var files=Directory.EnumerateFiles(source.Text,"*",option)
+                .Where(path=>exts.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase))
+                .Take(10001).ToArray();
+            string listing=string.Join(Environment.NewLine,files.Take(30).Select(path=>"・"+Path.GetRelativePath(source.Text,path)));
+            string more=files.Length>30?Environment.NewLine+$"ほか {files.Length-30} 件":string.Empty;
+            string count=files.Length>10000?"10,000件以上":files.Length.ToString("N0")+"件";
+            MessageBox.Show($"対象ファイル: {count}"+Environment.NewLine+Environment.NewLine+listing+more,"処理前プレビュー",MessageBoxButtons.OK,MessageBoxIcon.Information);
+            status.Text=$"プレビュー: {count} のファイルが対象です。";
+        }
+        catch(Exception ex){MessageBox.Show("プレビューに失敗しました。\\n"+ex.Message,"プレビュー",MessageBoxButtons.OK,MessageBoxIcon.Error);}
+    }
+
+    void OpenDestination()
+    {
+        if(!Directory.Exists(destination.Text))
+        {
+            if(MessageBox.Show("移動先フォルダーが存在しません。作成しますか？","移動先",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+            try{Directory.CreateDirectory(destination.Text);}catch(Exception ex){MessageBox.Show(ex.Message,"移動先");return;}
+        }
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe",destination.Text){UseShellExecute=true});
+    }
+
     async Task ExecuteAsync()
     {
         if(!Directory.Exists(source.Text)){MessageBox.Show("移動元フォルダーを選択してください。");return;}
