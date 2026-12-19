@@ -53,7 +53,7 @@ ActionsがWindows用のインストーラー `MaruMover-Setup-win-x64.exe` と�
 - 画像の一括リサイズ・PNG/JPEG/BMP変換
 - HEX/RGBカラーピッカー
 - 一時的なスリープ抑止（ウィンドウ終了時に解除）
-- Windows OCRによる画面テキスト抽出（WindowsのOCR言語パックが必要）
+- Windowsの表示ウィンドウ／コントロールからテキストを抽出（画像内文字や独自描画UIは対象外）
 - 最前面固定
 - アプリ別音量調整（Windows Audio Session API）
 - DNS・外部疎通・HTTPS・IP設定のネットワーク診断
