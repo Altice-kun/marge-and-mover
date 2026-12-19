@@ -24,7 +24,7 @@ git push origin v1.0.1
 ```
 
 ActionsがWindows用のインストーラー `MaruMover-Setup-win-x64.exe` と、ポータブル版 `MaruMover-win-x64.zip` を生成します。タグをpushすると両方をGitHub Releaseに添付します。Actionsの「Build and publish Windows app」から手動実行した場合は、成果物をArtifactsからダウンロードできます。
-アプリ起動時と「アップデート確認」から最新Releaseを確認できます。
+アプリ起動時と「アップデート確認」から最新Releaseを確認できます。まだReleaseが公開されていない場合は404エラーではなく「公開済みのアップデートはまだありません」と表示します。
 
 ## 現在の実装
 - 拡張子指定による移動 / コピー
@@ -33,7 +33,12 @@ ActionsがWindows用のインストーラー `MaruMover-Setup-win-x64.exe` と�
 - `name (1).md` 形式の連番ファイル検出
 - テキスト結合と区切り見出し
 - 処理進捗表示
-- GitHub Releases更新確認・ダウンロード・適用
+- GitHub Releases更新確認・ダウンロード・適用（Release未公開時の404を正常処理）
+- 更新時のZIPパス検査、Program Filesへの更新時の昇格実行
+- フォルダーのドラッグ＆ドロップ指定
+- .NETの中立カルチャー一覧を使った言語選択UI（160以上のカルチャー候補を表示）
+- 日本語・英語のUI文字列。その他の言語は英語へフォールバック（翻訳は順次追加予定）
+- 既存インストールを検出したインストーラーの更新・修復案内
 
 ## 注意
 この初期版はソースコード段階です。Windows上でのビルド・実動作確認が必要です。
