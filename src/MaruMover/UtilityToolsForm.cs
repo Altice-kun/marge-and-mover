@@ -3,9 +3,6 @@ using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
-using Windows.Graphics.Imaging;
-using Windows.Media.Ocr;
-using Windows.Storage.Streams;
 
 namespace MaruMover;
 
@@ -273,31 +270,45 @@ internal sealed class UtilityToolsForm : Form
         var p = Page("画面テキスト抽出");
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var flow = Flow(); flow.Controls.Add(Btn("画面を撮影して文字抽出", async () => await ExtractScreenTextAsync()));
+        var flow = Flow(); flow.Controls.Add(Btn("画面上のテキストを抽出", () => ExtractScreenText()));
         flow.Controls.Add(Btn("抽出結果をコピー", () => { if (ocrText.Text.Length > 0) Clipboard.SetText(ocrText.Text); }));
         layout.Controls.Add(flow, 0, 0); layout.Controls.Add(ocrText, 0, 1); p.Controls.Add(layout); return p;
     }
-    private async Task ExtractScreenTextAsync()
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int maxCount);
+    [DllImport("user32.dll")] private static extern int GetWindowTextLength(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    private void ExtractScreenText()
     {
-        try
+        var lines = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        EnumWindows((window, _) =>
         {
-            Hide(); await Task.Delay(450);
-            Rectangle bounds = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1024, 768);
-            using var bmp = new Bitmap(bounds.Width, bounds.Height);
-            using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size);
-            Show(); Activate();
-            using var ms = new MemoryStream(); bmp.Save(ms, ImageFormat.Png);
-            using var stream = new InMemoryRandomAccessStream();
-            using (var writer = new DataWriter(stream)) { writer.WriteBytes(ms.ToArray()); await writer.StoreAsync(); await writer.FlushAsync(); writer.DetachStream(); }
-            stream.Seek(0);
-            var decoder = await BitmapDecoder.CreateAsync(stream);
-            using var softwareBitmap = await decoder.GetSoftwareBitmapAsync();
-            var engine = OcrEngine.TryCreateFromUserProfileLanguages();
-            if (engine is null) { MessageBox.Show("Windows OCRエンジンを利用できません。Windowsの言語設定にOCR対応言語を追加してください。"); return; }
-            var result = await engine.RecognizeAsync(softwareBitmap);
-            ocrText.Text = string.Join(Environment.NewLine, result.Lines.Select(line => line.Text));
-        }
-        catch (Exception ex) { if (!Visible) Show(); MessageBox.Show("文字抽出に失敗しました。\n" + ex.Message, "OCR"); }
+            if (!IsWindowVisible(window) || !GetWindowRect(window, out var rect)) return true;
+            var screen = Screen.AllScreens.FirstOrDefault(s => s.Bounds.IntersectsWith(Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom)));
+            if (screen is null) return true;
+            AddWindowText(window, lines, seen);
+            EnumChildWindows(window, (child, _) => { AddWindowText(child, lines, seen); return true; }, IntPtr.Zero);
+            return true;
+        }, IntPtr.Zero);
+        ocrText.Text = lines.Count == 0
+            ? "取得できるウィンドウテキストがありませんでした。画像内の文字や独自描画UIは対象外です。"
+            : string.Join(Environment.NewLine, lines);
+    }
+
+    private static void AddWindowText(IntPtr handle, List<string> lines, HashSet<string> seen)
+    {
+        int length = Math.Clamp(GetWindowTextLength(handle), 0, 4096);
+        if (length == 0) return;
+        var buffer = new StringBuilder(length + 1);
+        GetWindowText(handle, buffer, buffer.Capacity);
+        string value = buffer.ToString().Trim();
+        if (value.Length > 0 && seen.Add(value)) lines.Add(value);
     }
 
     private TabPage BuildTopTab()
