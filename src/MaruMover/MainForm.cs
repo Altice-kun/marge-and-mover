@@ -24,6 +24,12 @@ internal sealed class MainForm : Form
     readonly List<List<OperationChange>> history=new();
     readonly string historyFile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MaruMover","undo-history.json");
     static readonly JsonSerializerOptions JsonOptions=new(){WriteIndented=false};
+    readonly NotifyIcon trayIcon=new();
+    readonly ContextMenuStrip trayMenu=new();
+    readonly ResourceMonitorForm resourceMonitor=new();
+    ToolStripMenuItem resourceMenuItem=null!;
+    ToolStripMenuItem startupMenuItem=null!;
+    bool exitRequested;
 
     public MainForm()
     {
@@ -51,6 +57,116 @@ internal sealed class MainForm : Form
         Shown+=async(_,_)=>await CheckUpdateAsync(false);
         UpdateUndoButton();
     }
+    void InitializeResidentMode()
+    {
+        trayMenu.Items.Add("メイン画面を開く",null,(_,_)=>RestoreFromTray());
+        resourceMenuItem=new ToolStripMenuItem("リソースゲージを表示",null,(_,_)=>ToggleResourceMonitor())
+        {CheckOnClick=true,Checked=LoadResourceMonitorPreference()};
+        trayMenu.Items.Add(resourceMenuItem);
+        startupMenuItem=new ToolStripMenuItem("Windows起動時に常駐",null,(_,_)=>ToggleStartup())
+        {CheckOnClick=true,Checked=IsStartupEnabled()};
+        trayMenu.Items.Add(startupMenuItem);
+        trayMenu.Items.Add(new ToolStripSeparator());
+        trayMenu.Items.Add("終了",null,(_,_)=>ExitApplication());
+        trayIcon.Text="まとめるくんと移すくん";
+        trayIcon.Icon=Icon ?? SystemIcons.Application;
+        trayIcon.ContextMenuStrip=trayMenu;
+        trayIcon.Visible=true;
+        trayIcon.DoubleClick+=(_,_)=>RestoreFromTray();
+        Resize+=(_,_)=>{if(WindowState==FormWindowState.Minimized)HideToTray();};
+        FormClosing+=(_,e)=>
+        {
+            if(!exitRequested && e.CloseReason==CloseReason.UserClosing)
+            {
+                e.Cancel=true;
+                HideToTray();
+            }
+        };
+        FormClosed+=(_,_)=>{trayIcon.Visible=false;trayIcon.Dispose();trayMenu.Dispose();resourceMonitor.Dispose();};
+        Shown+=(_,_) =>
+        {
+            if(LoadResourceMonitorPreference()) resourceMonitor.SetMonitorVisible(true);
+            if(Environment.GetCommandLineArgs().Any(a=>a.Equals("--startup",StringComparison.OrdinalIgnoreCase)))
+                HideToTray();
+        };
+    }
+
+    void HideToTray()
+    {
+        Hide();
+        trayIcon.ShowBalloonTip(1200,"まとめるくんと移すくん","通知領域で常駐しています。右クリックから操作できます。",ToolTipIcon.Info);
+    }
+
+    void RestoreFromTray()
+    {
+        Show();
+        WindowState=FormWindowState.Normal;
+        ShowInTaskbar=true;
+        Activate();
+    }
+
+    void ToggleResourceMonitor()
+    {
+        bool enabled=resourceMenuItem.Checked;
+        SaveResourceMonitorPreference(enabled);
+        resourceMonitor.SetMonitorVisible(enabled);
+    }
+
+    string ResourcePreferenceFile=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MaruMover","resource-monitor.txt");
+    bool LoadResourceMonitorPreference()
+    {
+        try{return !File.Exists(ResourcePreferenceFile) || File.ReadAllText(ResourcePreferenceFile).Trim()!="0";}
+        catch{return true;}
+    }
+    void SaveResourceMonitorPreference(bool enabled)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(ResourcePreferenceFile)!);
+            File.WriteAllText(ResourcePreferenceFile,enabled?"1":"0");
+        }
+        catch(Exception ex){CrashLogger.Write("Save resource monitor preference",ex);}
+    }
+
+    static string StartupRegistryPath=>@"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    static string StartupValueName=>"MaruMover";
+    bool IsStartupEnabled()
+    {
+        try
+        {
+            using var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(StartupRegistryPath,false);
+            string? value=key?.GetValue(StartupValueName) as string;
+            return !string.IsNullOrWhiteSpace(value);
+        }
+        catch{return false;}
+    }
+    void ToggleStartup()
+    {
+        try
+        {
+            using var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(StartupRegistryPath,true);
+            if(startupMenuItem.Checked)
+            {
+                string exe=Environment.ProcessPath ?? Application.ExecutablePath;
+                key.SetValue(StartupValueName,$"\\\"{exe}\\\" --startup");
+            }
+            else key.DeleteValue(StartupValueName,false);
+        }
+        catch(Exception ex)
+        {
+            startupMenuItem.Checked=IsStartupEnabled();
+            MessageBox.Show("Windows起動時の設定を変更できませんでした。\\n"+ex.Message,"常駐設定",MessageBoxButtons.OK,MessageBoxIcon.Error);
+        }
+    }
+
+    void ExitApplication()
+    {
+        exitRequested=true;
+        resourceMonitor.Close();
+        trayIcon.Visible=false;
+        Close();
+    }
+
     string AppIconFile=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MaruMover","app-icon.txt");
     void LoadAppIcon()
     {
