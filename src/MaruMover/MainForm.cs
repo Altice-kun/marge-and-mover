@@ -128,7 +128,7 @@ internal sealed class MainForm : Form
         catch(Exception ex){CrashLogger.Write("Save resource monitor preference",ex);}
     }
 
-    static string StartupRegistryPath=>@"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    static string StartupRegistryPath=>@"Software\Microsoft\Windows\CurrentVersion\Run";
     static string StartupValueName=>"MaruMover";
     bool IsStartupEnabled()
     {
@@ -148,14 +148,14 @@ internal sealed class MainForm : Form
             if(startupMenuItem.Checked)
             {
                 string exe=Environment.ProcessPath ?? Application.ExecutablePath;
-                key.SetValue(StartupValueName,$"\\\"{exe}\\\" --startup");
+                key.SetValue(StartupValueName,$"\"{exe}\" --startup");
             }
             else key.DeleteValue(StartupValueName,false);
         }
         catch(Exception ex)
         {
             startupMenuItem.Checked=IsStartupEnabled();
-            MessageBox.Show("Windows起動時の設定を変更できませんでした。\\n"+ex.Message,"常駐設定",MessageBoxButtons.OK,MessageBoxIcon.Error);
+            MessageBox.Show("Windows起動時の設定を変更できませんでした。\n"+ex.Message,"常駐設定",MessageBoxButtons.OK,MessageBoxIcon.Error);
         }
     }
 
