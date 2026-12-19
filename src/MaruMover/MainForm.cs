@@ -51,11 +51,12 @@ internal sealed class MainForm : Form
                 }
             };
         }
-        utilities.Click+=(_,_)=>{using var tools=new UtilityToolsForm();tools.ShowDialog(this);}; appIcon.Click+=(_,_)=>ChooseAppIcon();
+        utilities.Click+=(_,_)=>{using var tools=new UtilityToolsForm();if(Icon is not null)tools.Icon=(Icon)Icon.Clone();tools.ShowDialog(this);}; appIcon.Click+=(_,_)=>ChooseAppIcon();
         run.Click+=async(_,_)=>await ExecuteAsync(); preview.Click+=(_,_)=>PreviewFiles(); swapPaths.Click+=(_,_)=>{(source.Text,destination.Text)=(destination.Text,source.Text);}; openDestination.Click+=(_,_)=>OpenDestination(); undo.Click+=(_,_)=>UndoLast(); update.Click+=async(_,_)=>await CheckUpdateAsync(true);
         language.SelectedIndexChanged+=(_,_)=>{if(language.SelectedItem is LanguageOption item){Localization.SetLanguage(item.Name);ApplyLanguage();}};
         Shown+=async(_,_)=>await CheckUpdateAsync(false);
         UpdateUndoButton();
+        InitializeResidentMode();
     }
     void InitializeResidentMode()
     {
@@ -73,7 +74,7 @@ internal sealed class MainForm : Form
         trayIcon.ContextMenuStrip=trayMenu;
         trayIcon.Visible=true;
         trayIcon.DoubleClick+=(_,_)=>RestoreFromTray();
-        Resize+=(_,_)=>{if(WindowState==FormWindowState.Minimized)HideToTray();};
+        Resize+=(_,_)=>{if(WindowState==FormWindowState.Normal)RestoreAllAppWindows();};
         FormClosing+=(_,e)=>
         {
             if(!exitRequested && e.CloseReason==CloseReason.UserClosing)
@@ -104,6 +105,24 @@ internal sealed class MainForm : Form
         ShowInTaskbar=true;
         Activate();
     }
+
+    void RestoreAllAppWindows()
+    {
+        uint currentPid=(uint)Environment.ProcessId;
+        EnumWindows((hwnd,_) =>
+        {
+            GetWindowThreadProcessId(hwnd,out uint pid);
+            if(pid==currentPid && IsWindowVisible(hwnd))
+                ShowWindow(hwnd,9);
+            return true;
+        },IntPtr.Zero);
+        Activate();
+    }
+    delegate bool WindowEnumProc(IntPtr hwnd,IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool EnumWindows(WindowEnumProc callback,IntPtr lParam);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd,int command);
 
     void ToggleResourceMonitor()
     {
@@ -180,6 +199,7 @@ internal sealed class MainForm : Form
         {
             using var icon=new Icon(d.FileName);
             Icon=(Icon)icon.Clone();
+            trayIcon.Icon=(Icon)icon.Clone();
             Directory.CreateDirectory(Path.GetDirectoryName(AppIconFile)!);
             File.WriteAllText(AppIconFile,d.FileName);
             status.Text="ウィンドウとタスクバーのアイコンを変更しました。";
