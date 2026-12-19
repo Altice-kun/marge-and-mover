@@ -8,6 +8,8 @@ internal sealed class ResourceMonitorForm : Form
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
     private readonly ResourceGauge gauge = new();
     private readonly ResourceSampler sampler = new();
+    private readonly NotifyIcon tray = new();
+    private readonly ContextMenuStrip trayMenu = new();
     private bool suppressing;
     private bool monitorEnabled;
 
@@ -21,6 +23,14 @@ internal sealed class ResourceMonitorForm : Form
         BackColor = Color.FromArgb(24, 25, 30);
         Opacity = 0.94;
         Controls.Add(gauge);
+        trayMenu.Items.Add("リソースモニターを開く", null, (_, _) => ShowGauge());
+        trayMenu.Items.Add("リソースモニターを隠す", null, (_, _) => Hide());
+        trayMenu.Items.Add(new ToolStripSeparator());
+        trayMenu.Items.Add("終了", null, (_, _) => { monitorEnabled = false; timer.Stop(); tray.Visible = false; Hide(); });
+        tray.ContextMenuStrip = trayMenu;
+        tray.Text = "MaruMover リソースモニター";
+        tray.Icon = SystemIcons.Application;
+        tray.DoubleClick += (_, _) => { if (Visible) Hide(); else ShowGauge(); };
         gauge.Dock = DockStyle.Fill;
         gauge.DoubleClick += (_, _) => Hide();
         timer.Tick += (_, _) => RefreshMetrics();
@@ -31,15 +41,19 @@ internal sealed class ResourceMonitorForm : Form
     public void SetMonitorVisible(bool visible)
     {
         monitorEnabled = visible;
-        if (!visible) suppressing = false;
+        if (!visible) { suppressing = false; timer.Stop(); tray.Visible = false; }
         if (visible)
         {
-            if (!Visible) Show();
+            tray.Visible = true;
+            timer.Start();
+            if (!Visible) ShowGauge();
             PositionAtCorner();
             RefreshMetrics();
         }
         else Hide();
     }
+
+    private void ShowGauge() { if (!monitorEnabled) SetMonitorVisible(true); Show(); WindowState = FormWindowState.Normal; PositionAtCorner(); Activate(); }
 
     private void PositionAtCorner()
     {
@@ -67,8 +81,38 @@ internal sealed class ResourceMonitorForm : Form
             }
             gauge.Values = sampler.Sample();
             gauge.Invalidate();
+            UpdateTrayIcon(gauge.Values);
         }
         catch (Exception ex) { CrashLogger.Write("Resource monitor sampling", ex); }
+    }
+
+    private void UpdateTrayIcon(double[] values)
+    {
+        try
+        {
+            string tip = $"CPU {values[0]:0}% | MEM {values[1]:0}% | GPU {values[2]:0}% | DISK {values[3]:0}%";
+            tray.Text = tip.Length > 63 ? tip[..63] : tip;
+            using var bitmap = new Bitmap(32, 32);
+            using (var g = Graphics.FromImage(bitmap))
+            {
+                g.Clear(Color.FromArgb(28, 30, 36));
+                using var font = new Font("Segoe UI", 7, FontStyle.Bold);
+                using var brush = new SolidBrush(Color.White);
+                g.DrawString("CPU", font, brush, 1, 1);
+                using var bar = new SolidBrush(Color.DodgerBlue);
+                g.FillRectangle(bar, 2, 13, (int)(28 * Math.Clamp(values[0], 0, 100) / 100), 5);
+                using var mem = new SolidBrush(Color.MediumPurple);
+                g.FillRectangle(mem, 2, 21, (int)(28 * Math.Clamp(values[1], 0, 100) / 100), 5);
+            }
+            IntPtr hIcon = bitmap.GetHicon();
+            using var icon = Icon.FromHandle(hIcon);
+            var replacement = (Icon)icon.Clone();
+            var old = tray.Icon;
+            tray.Icon = replacement;
+            old?.Dispose();
+            DestroyIcon(hIcon);
+        }
+        catch (Exception ex) { CrashLogger.Write("Resource tray icon", ex); }
     }
 
     private static bool IsAnotherAppFullscreen()
@@ -92,12 +136,13 @@ internal sealed class ResourceMonitorForm : Form
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr hIcon);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { timer.Stop(); timer.Dispose(); sampler.Dispose(); }
+        if (disposing) { timer.Stop(); timer.Dispose(); sampler.Dispose(); tray.Visible = false; tray.Dispose(); trayMenu.Dispose(); }
         base.Dispose(disposing);
     }
 }
