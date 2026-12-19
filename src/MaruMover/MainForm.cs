@@ -12,7 +12,8 @@ internal sealed class MainForm : Form
     readonly TextBox log=new(){Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill};
     readonly Label status=new(){AutoSize=true,Text="移動元と移動先を指定してください。"};
     readonly Button preview=new(){Text="プレビュー",AutoSize=true}, swapPaths=new(){Text="入れ替え",AutoSize=true}, openDestination=new(){Text="移動先を開く",AutoSize=true};
-    readonly Button utilities=new(){Text="便利ツール",AutoSize=true}, extraTools=new(){Text="追加機能10選",AutoSize=true}, appIcon=new(){Text="アプリアイコン",AutoSize=true};
+    readonly Button utilities=new(){Text="便利ツールを開く",AutoSize=true}, appIcon=new(){Text="アプリアイコン",AutoSize=true};
+    readonly MenuStrip menuBar=new();
     readonly Button run=new(){Text="実行",AutoSize=true}, undo=new(){Text="元に戻す (0/10)",AutoSize=true,Enabled=false}, update=new(){Text="アップデート確認",AutoSize=true};
     readonly ProgressBar bar=new(){Dock=DockStyle.Fill,Visible=false};
     readonly ComboBox language=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=190};
@@ -52,7 +53,7 @@ internal sealed class MainForm : Form
                 }
             };
         }
-        utilities.Click+=(_,_)=>{using var tools=new UtilityToolsForm();if(Icon is not null)tools.Icon=(Icon)Icon.Clone();tools.ShowDialog(this);}; extraTools.Click+=(_,_)=>{using var tools=new ExtraToolsForm();if(Icon is not null)tools.Icon=(Icon)Icon.Clone();tools.ShowDialog(this);}; appIcon.Click+=(_,_)=>ChooseAppIcon();
+        utilities.Click+=(_,_)=>OpenUtilityTools(); appIcon.Click+=(_,_)=>ChooseAppIcon();
         run.Click+=async(_,_)=>await ExecuteAsync(); preview.Click+=(_,_)=>PreviewFiles(); swapPaths.Click+=(_,_)=>{(source.Text,destination.Text)=(destination.Text,source.Text);}; openDestination.Click+=(_,_)=>OpenDestination(); undo.Click+=(_,_)=>UndoLast(); update.Click+=async(_,_)=>await CheckUpdateAsync(true);
         language.SelectedIndexChanged+=(_,_)=>{if(language.SelectedItem is LanguageOption item){Localization.SetLanguage(item.Name);ApplyLanguage();}};
         Shown+=async(_,_)=>await CheckUpdateAsync(false);
@@ -229,9 +230,34 @@ internal sealed class MainForm : Form
         File.WriteAllText(temp,JsonSerializer.Serialize(history,JsonOptions));
         File.Move(temp,historyFile,true);
     }
+    void OpenUtilityTools()
+    {
+        using var tools = new UtilityToolsForm();
+        if (Icon is not null) tools.Icon = (Icon)Icon.Clone();
+        tools.ShowDialog(this);
+    }
+
     void Build()
     {
-        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(14),ColumnCount=3,RowCount=7};
+        var fileMenu = new ToolStripMenuItem("ファイル");
+        fileMenu.DropDownItems.Add("実行", null, async (_, _) => await ExecuteAsync());
+        fileMenu.DropDownItems.Add("プレビュー", null, (_, _) => PreviewFiles());
+        fileMenu.DropDownItems.Add("移動先を開く", null, (_, _) => OpenDestination());
+        fileMenu.DropDownItems.Add(new ToolStripSeparator());
+        fileMenu.DropDownItems.Add("終了", null, (_, _) => ExitApplication());
+        var editMenu = new ToolStripMenuItem("編集");
+        editMenu.DropDownItems.Add("元に戻す", null, (_, _) => UndoLast());
+        editMenu.DropDownItems.Add("移動元と移動先を入れ替え", null, (_, _) => { (source.Text, destination.Text) = (destination.Text, source.Text); });
+        var toolsMenu = new ToolStripMenuItem("ツール");
+        toolsMenu.DropDownItems.Add("便利ツール", null, (_, _) => OpenUtilityTools());
+        toolsMenu.DropDownItems.Add("アプリアイコン", null, (_, _) => ChooseAppIcon());
+        toolsMenu.DropDownItems.Add("アップデート確認", null, async (_, _) => await CheckUpdateAsync(true));
+        toolsMenu.DropDownItems.Add("リソースモニターを表示", null, (_, _) => { resourceMenuItem.Checked = true; ToggleResourceMonitor(); });
+        var helpMenu = new ToolStripMenuItem("ヘルプ");
+        helpMenu.DropDownItems.Add("バージョン情報", null, (_, _) => MessageBox.Show($"まとめるくんと移すくん v{Application.ProductVersion}", "バージョン情報"));
+        menuBar.Items.AddRange(new ToolStripItem[] { fileMenu, editMenu, toolsMenu, helpMenu });
+        menuBar.Dock = DockStyle.Top; MainMenuStrip = menuBar; Controls.Add(menuBar);
+        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(18),ColumnCount=3,RowCount=7};
         grid.ColumnStyles.Add(new(SizeType.Absolute,125)); grid.ColumnStyles.Add(new(SizeType.Percent,100)); grid.ColumnStyles.Add(new(SizeType.AutoSize));
         grid.RowStyles.Add(new(SizeType.Absolute,38));grid.RowStyles.Add(new(SizeType.Absolute,38));grid.RowStyles.Add(new(SizeType.Absolute,42));grid.RowStyles.Add(new(SizeType.Absolute,145));grid.RowStyles.Add(new(SizeType.Percent,100));grid.RowStyles.Add(new(SizeType.Absolute,28));grid.RowStyles.Add(new(SizeType.Absolute,42));
         AddPath(grid,0,"移動元",source);AddPath(grid,1,"移動先",destination);
@@ -244,9 +270,10 @@ internal sealed class MainForm : Form
         foreach(var c in Localization.GetLanguages()) language.Items.Add(new LanguageOption(c.Name,c.NativeName));
         var preferred=language.Items.Cast<LanguageOption>().FirstOrDefault(x=>x.Name.StartsWith(Localization.CurrentLanguage,StringComparison.OrdinalIgnoreCase));
         if(preferred is not null)language.SelectedItem=preferred;
-        buttons.Controls.Add(run);buttons.Controls.Add(utilities);buttons.Controls.Add(extraTools);buttons.Controls.Add(appIcon);buttons.Controls.Add(preview);buttons.Controls.Add(swapPaths);buttons.Controls.Add(openDestination);buttons.Controls.Add(undo);buttons.Controls.Add(update);buttons.Controls.Add(language);
+        buttons.Controls.Add(run);buttons.Controls.Add(utilities);buttons.Controls.Add(preview);buttons.Controls.Add(swapPaths);buttons.Controls.Add(undo);buttons.Controls.Add(language);
         grid.Controls.Add(buttons,0,6);grid.SetColumnSpan(buttons,3);Controls.Add(grid);
-        foreach(var b in new[]{run,utilities,extraTools,appIcon,preview,swapPaths,openDestination,undo,update}){b.FlatStyle=FlatStyle.Flat;b.BackColor=Color.White;b.Padding=new Padding(8,4,8,4);b.FlatAppearance.BorderColor=Color.FromArgb(210,218,228);}
+        foreach(var b in new[]{run,utilities,preview,swapPaths,undo}){b.FlatStyle=FlatStyle.Flat;b.BackColor=Color.White;b.Padding=new Padding(8,4,8,4);b.FlatAppearance.BorderColor=Color.FromArgb(210,218,228);}
+        run.BackColor=Color.FromArgb(35,112,210);run.ForeColor=Color.White;run.FlatAppearance.BorderColor=run.BackColor;
         log.BackColor=Color.White;log.BorderStyle=BorderStyle.FixedSingle;
     }
     void AddPath(TableLayoutPanel grid,int row,string title,TextBox box)
