@@ -4,27 +4,56 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  release:
+  build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - name: Publish self-contained single-file EXE
-        run: dotnet publish src/MaruMover/MaruMover.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
-      - name: Package release
+      - name: Determine application version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $version = $env:GITHUB_REF_NAME.TrimStart("v")
+          } else {
+            $version = "1.0.0-dev.$env:GITHUB_RUN_NUMBER"
+          }
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Publish self-contained Windows application
+        run: dotnet publish src/MaruMover/MaruMover.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=${{ env.APP_VERSION }}
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+      - name: Build installer EXE and portable ZIP
         shell: pwsh
         run: |
           $publish = "src/MaruMover/bin/Release/net8.0-windows/win-x64/publish"
-          Compress-Archive -Path "$publish/*" -DestinationPath "MaruMover-win-x64.zip" -Force
-      - name: Create GitHub Release
+          if (!(Test-Path "$publish/MaruMover.exe")) { throw "Publish output MaruMover.exe was not found." }
+          New-Item -ItemType Directory -Force -Path "artifacts" | Out-Null
+          Compress-Archive -Path "$publish/*" -DestinationPath "artifacts/MaruMover-win-x64.zip" -Force
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:APP_VERSION" "installer/MaruMover.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+          if (!(Test-Path "artifacts/MaruMover-Setup-win-x64.exe")) { throw "Installer EXE was not generated." }
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MaruMover-Windows-${{ env.APP_VERSION }}
+          path: |
+            artifacts/MaruMover-Setup-win-x64.exe
+            artifacts/MaruMover-win-x64.zip
+          if-no-files-found: error
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
-          files: MaruMover-win-x64.zip
+          files: |
+            artifacts/MaruMover-Setup-win-x64.exe
+            artifacts/MaruMover-win-x64.zip
           generate_release_notes: true
