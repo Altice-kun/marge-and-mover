@@ -29,6 +29,19 @@ internal sealed class MainForm : Form
         Font=new Font("Segoe UI",9F); BackColor=Color.FromArgb(246,248,251);
         LoadHistory();
         Build(); ApplyLanguage();
+        foreach(var pathBox in new[]{source,destination})
+        {
+            pathBox.AllowDrop=true;
+            pathBox.DragEnter+=(_,e)=>{if(e.Data?.GetDataPresent(DataFormats.FileDrop)==true)e.Effect=DragDropEffects.Copy;};
+            pathBox.DragDrop+=(_,e)=>
+            {
+                if(e.Data?.GetData(DataFormats.FileDrop) is string[] dropped && dropped.Length>0)
+                {
+                    string candidate=dropped[0];
+                    if(Directory.Exists(candidate))pathBox.Text=candidate;
+                }
+            };
+        }
         run.Click+=async(_,_)=>await ExecuteAsync(); undo.Click+=(_,_)=>UndoLast(); update.Click+=async(_,_)=>await CheckUpdateAsync(true);
         language.SelectedIndexChanged+=(_,_)=>{if(language.SelectedItem is LanguageOption item){Localization.SetLanguage(item.Name);ApplyLanguage();}};
         Shown+=async(_,_)=>await CheckUpdateAsync(false);
@@ -123,7 +136,7 @@ internal sealed class MainForm : Form
         catch(Exception ex){MessageBox.Show("元に戻せませんでした。ファイルが外部で変更されている可能性があります。\n"+ex.Message,"Undoエラー",MessageBoxButtons.OK,MessageBoxIcon.Error);}
         UpdateUndoButton();
     }
-    void UpdateUndoButton(){undo.Text=$"元に戻す ({history.Count}/10)";undo.Enabled=history.Count>0;}
+    void UpdateUndoButton(){undo.Text=$"{Localization.Get("undo")} ({history.Count}/10)";undo.Enabled=history.Count>0;}
     void SetBusy(bool busy){run.Enabled=!busy;undo.Enabled=!busy&&history.Count>0;update.Enabled=!busy;}
 
     void ApplyLanguage()
