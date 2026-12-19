@@ -13,10 +13,26 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # Fetch the branch/tag ref itself instead of requesting the raw commit SHA.
-          ref: ${{ github.ref }}
+      - name: Download source archive (SHA-256 repository compatible)
+        shell: pwsh
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "source.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "source"
+          $headers = @{
+            Accept = "application/vnd.github+json"
+            Authorization = "Bearer $env:GITHUB_TOKEN"
+            "X-GitHub-Api-Version" = "2022-11-28"
+          }
+          Invoke-WebRequest -Uri "https://api.github.com/repos/Altice-kun/marge-and-mover/zipball/$env:SOURCE_SHA" -Headers $headers -OutFile $archive
+          New-Item -ItemType Directory -Force -Path $extract | Out-Null
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
+          $root = Get-ChildItem -LiteralPath $extract -Directory | Select-Object -First 1
+          if ($null -eq $root) { throw "GitHub source archive was empty." }
+          Copy-Item -Path (Join-Path $root.FullName "*") -Destination $env:GITHUB_WORKSPACE -Recurse -Force
+          if (!(Test-Path "src/MaruMover/MaruMover.csproj")) { throw "Project file was not found after extracting source archive." }
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
