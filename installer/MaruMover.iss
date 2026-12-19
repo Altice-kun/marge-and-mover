@@ -61,3 +61,11 @@ begin
       '同じバージョンを再インストールする場合は、修復インストールとして利用できます。';
   end;
 end;
+
+[Registry]
+; Windowsのタスクバーでアプリのウィンドウを同じグループとして扱うためのAppUserModelID
+Root: HKCU64; Subkey: "Software\Classes\AppUserModelId\Altice.MaruMover"; ValueType: string; ValueName: "DisplayName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
+Root: HKCU64; Subkey: "Software\Classes\AppUserModelId\Altice.MaruMover"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\MaruMover.exe"
+; アプリケーションの実行パス登録
+Root: HKLM64; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\MaruMover.exe"; ValueType: string; ValueName: ""; ValueData: "{app}\MaruMover.exe"; Flags: uninsdeletekey
+Root: HKLM64; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\MaruMover.exe"; ValueType: string; ValueName: "Path"; ValueData: "{app}"
