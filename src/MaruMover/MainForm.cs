@@ -37,7 +37,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text=Localization.Get("app.title"); Width=900; Height=700; MinimumSize=new Size(720,580); StartPosition=FormStartPosition.CenterScreen;
+        Text=Localization.Get("app.title"); AutoScaleMode=AutoScaleMode.Dpi; Width=900; Height=700; MinimumSize=new Size(720,580); StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",9F); BackColor=Color.FromArgb(246,248,251);
         LoadHistory();
         LoadAppIcon();
@@ -80,7 +80,6 @@ internal sealed class MainForm : Form
         trayIcon.ContextMenuStrip=trayMenu;
         trayIcon.Visible=true;
         trayIcon.DoubleClick+=(_,_)=>RestoreFromTray();
-        Resize+=(_,_)=>{if(WindowState==FormWindowState.Normal)RestoreAllAppWindows();};
         FormClosing+=(_,e)=>
         {
             if(!exitRequested && e.CloseReason==CloseReason.UserClosing)
@@ -111,24 +110,6 @@ internal sealed class MainForm : Form
         ShowInTaskbar=true;
         Activate();
     }
-
-    void RestoreAllAppWindows()
-    {
-        uint currentPid=(uint)Environment.ProcessId;
-        EnumWindows((hwnd,_) =>
-        {
-            GetWindowThreadProcessId(hwnd,out uint pid);
-            if(pid==currentPid && IsWindowVisible(hwnd))
-                ShowWindow(hwnd,9);
-            return true;
-        },IntPtr.Zero);
-        Activate();
-    }
-    delegate bool WindowEnumProc(IntPtr hwnd,IntPtr lParam);
-    [DllImport("user32.dll")] static extern bool EnumWindows(WindowEnumProc callback,IntPtr lParam);
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
-    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
-    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd,int command);
 
     void OnResourceMetricsUpdated(Icon icon,string tooltip)
     {
