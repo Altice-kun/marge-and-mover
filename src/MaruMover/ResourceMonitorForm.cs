@@ -8,8 +8,8 @@ internal sealed class ResourceMonitorForm : Form
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
     private readonly ResourceGauge gauge = new();
     private readonly ResourceSampler sampler = new();
-    private readonly NotifyIcon tray = new();
-    private readonly ContextMenuStrip trayMenu = new();
+    public event Action<Icon, string>? TrayMetricsUpdated;
+    private Icon? currentMetricsIcon;
     private bool suppressing;
     private bool monitorEnabled;
 
@@ -23,14 +23,6 @@ internal sealed class ResourceMonitorForm : Form
         BackColor = Color.FromArgb(24, 25, 30);
         Opacity = 0.94;
         Controls.Add(gauge);
-        trayMenu.Items.Add("リソースモニターを開く", null, (_, _) => ShowGauge());
-        trayMenu.Items.Add("リソースモニターを隠す", null, (_, _) => Hide());
-        trayMenu.Items.Add(new ToolStripSeparator());
-        trayMenu.Items.Add("終了", null, (_, _) => { monitorEnabled = false; timer.Stop(); tray.Visible = false; Hide(); });
-        tray.ContextMenuStrip = trayMenu;
-        tray.Text = "MaruMover リソースモニター";
-        tray.Icon = SystemIcons.Application;
-        tray.DoubleClick += (_, _) => { if (Visible) Hide(); else ShowGauge(); };
         gauge.Dock = DockStyle.Fill;
         gauge.DoubleClick += (_, _) => Hide();
         timer.Tick += (_, _) => RefreshMetrics();
@@ -41,10 +33,9 @@ internal sealed class ResourceMonitorForm : Form
     public void SetMonitorVisible(bool visible)
     {
         monitorEnabled = visible;
-        if (!visible) { suppressing = false; timer.Stop(); tray.Visible = false; }
+        if (!visible) { suppressing = false; timer.Stop(); }
         if (visible)
         {
-            tray.Visible = true;
             timer.Start();
             if (!Visible) ShowGauge();
             PositionAtCorner();
@@ -90,8 +81,7 @@ internal sealed class ResourceMonitorForm : Form
     {
         try
         {
-            string tip = $"CPU {values[0]:0}% | MEM {values[1]:0}% | GPU {values[2]:0}% | DISK {values[3]:0}%";
-            tray.Text = tip.Length > 63 ? tip[..63] : tip;
+            string tip = $"CPU {values[0]:0}% | MEM {values[1]:0}% | GPU {values[2]:0}% | DISK {values[3]:0}% | NET {values[4]:0}%";
             using var bitmap = new Bitmap(32, 32);
             using (var g = Graphics.FromImage(bitmap))
             {
@@ -107,9 +97,9 @@ internal sealed class ResourceMonitorForm : Form
             IntPtr hIcon = bitmap.GetHicon();
             using var icon = Icon.FromHandle(hIcon);
             var replacement = (Icon)icon.Clone();
-            var old = tray.Icon;
-            tray.Icon = replacement;
-            old?.Dispose();
+            currentMetricsIcon?.Dispose();
+            currentMetricsIcon = replacement;
+            TrayMetricsUpdated?.Invoke((Icon)replacement.Clone(), tip);
             DestroyIcon(hIcon);
         }
         catch (Exception ex) { CrashLogger.Write("Resource tray icon", ex); }
@@ -142,7 +132,7 @@ internal sealed class ResourceMonitorForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { timer.Stop(); timer.Dispose(); sampler.Dispose(); tray.Visible = false; tray.Dispose(); trayMenu.Dispose(); }
+        if (disposing) { timer.Stop(); timer.Dispose(); sampler.Dispose(); currentMetricsIcon?.Dispose(); }
         base.Dispose(disposing);
     }
 }
