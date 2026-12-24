@@ -65,7 +65,7 @@ internal sealed class MainForm : Form
     void InitializeResidentMode()
     {
         trayMenu.Items.Add("メイン画面を開く",null,(_,_)=>RestoreFromTray());
-        resourceMenuItem=new ToolStripMenuItem("リソースゲージを表示",null,(_,_)=>ToggleResourceMonitor())
+        resourceMenuItem=new ToolStripMenuItem("トレイのリソース表示",null,(_,_)=>ToggleResourceMonitor())
         {CheckOnClick=true,Checked=LoadResourceMonitorPreference()};
         trayMenu.Items.Add(resourceMenuItem);
         startupMenuItem=new ToolStripMenuItem("Windows起動時に常駐",null,(_,_)=>ToggleStartup())
@@ -77,7 +77,6 @@ internal sealed class MainForm : Form
         trayIcon.Icon=Icon ?? SystemIcons.Application;
         originalTrayIcon=(Icon)trayIcon.Icon.Clone();
         resourceMonitor.TrayMetricsUpdated+=OnResourceMetricsUpdated;
-        trayMenu.Items.Add("リソースモニターを開く",null,(_,_)=>{resourceMenuItem.Checked=true;ToggleResourceMonitor();});
         trayIcon.ContextMenuStrip=trayMenu;
         trayIcon.Visible=true;
         trayIcon.DoubleClick+=(_,_)=>RestoreFromTray();
@@ -93,7 +92,7 @@ internal sealed class MainForm : Form
         FormClosed+=(_,_)=>{trayIcon.Visible=false;trayIcon.Dispose();trayMenu.Dispose();resourceMonitor.Dispose();originalTrayIcon?.Dispose();metricsTrayIcon?.Dispose();};
         Shown+=(_,_) =>
         {
-            if(LoadResourceMonitorPreference()) resourceMonitor.SetMonitorVisible(true);
+            if(LoadResourceMonitorPreference()) resourceMonitor.Start();
             if(Environment.GetCommandLineArgs().Any(a=>a.Equals("--startup",StringComparison.OrdinalIgnoreCase)))
                 HideToTray();
         };
@@ -141,7 +140,7 @@ internal sealed class MainForm : Form
     {
         bool enabled=resourceMenuItem.Checked;
         SaveResourceMonitorPreference(enabled);
-        resourceMonitor.SetMonitorVisible(enabled);
+        if(enabled)resourceMonitor.Start();else resourceMonitor.Stop();
         if(!enabled){var old=metricsTrayIcon;metricsTrayIcon=null;trayIcon.Icon=originalTrayIcon is null?SystemIcons.Application:(Icon)originalTrayIcon.Clone();trayIcon.Text="まとめるくんと移すくん";old?.Dispose();}
     }
 
@@ -195,7 +194,7 @@ internal sealed class MainForm : Form
     void ExitApplication()
     {
         exitRequested=true;
-        resourceMonitor.Close();
+        resourceMonitor.Stop();
         trayIcon.Visible=false;
         Close();
     }
@@ -265,7 +264,6 @@ internal sealed class MainForm : Form
         toolsMenu.DropDownItems.Add("便利ツール", null, (_, _) => OpenUtilityTools());
         toolsMenu.DropDownItems.Add("アプリアイコン", null, (_, _) => ChooseAppIcon());
         toolsMenu.DropDownItems.Add("アップデート確認", null, async (_, _) => await CheckUpdateAsync(true));
-        toolsMenu.DropDownItems.Add("リソースモニターを表示", null, (_, _) => { resourceMenuItem.Checked = true; ToggleResourceMonitor(); });
         var helpMenu = new ToolStripMenuItem("ヘルプ");
         helpMenu.DropDownItems.Add("バージョン情報", null, (_, _) => MessageBox.Show($"まとめるくんと移すくん v{Application.ProductVersion}", "バージョン情報"));
         menuBar.Items.AddRange(new ToolStripItem[] { fileMenu, editMenu, toolsMenu, helpMenu });
