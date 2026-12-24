@@ -5,8 +5,8 @@ namespace MaruMover;
 
 internal sealed class ResourceMonitorForm : IDisposable
 {
-    private readonly System.Windows.Forms.Timer timer = new() { Interval = 2000 };
-    private readonly ResourceSampler sampler = new();
+    private readonly System.Windows.Forms.Timer timer = new() { Interval = 3000 };
+    private ResourceSampler? sampler;
     private Icon? currentMetricsIcon;
     private int[] lastLevels = new int[5];
     private bool hasLastLevels;
@@ -18,6 +18,7 @@ internal sealed class ResourceMonitorForm : IDisposable
     {
         if (enabled) return;
         enabled = true;
+        sampler ??= new ResourceSampler();
         timer.Tick += OnTick;
         timer.Start();
         RefreshMetrics();
@@ -39,15 +40,12 @@ internal sealed class ResourceMonitorForm : IDisposable
         if (!enabled) return;
         try
         {
+            if (sampler is null) return;
             double[] values = sampler.Sample();
             int[] levels = values.Select(v => (int)Math.Clamp(Math.Round(v), 0, 100)).ToArray();
             string tooltip = $"CPU {levels[0]}% | MEM {levels[1]}% | GPU {levels[2]}% | DISK {levels[3]}% | NET {levels[4]}%";
 
-            if (hasLastLevels && levels.SequenceEqual(lastLevels))
-            {
-                TrayMetricsUpdated?.Invoke((Icon)currentMetricsIcon!.Clone(), tooltip);
-                return;
-            }
+            if (hasLastLevels && levels.SequenceEqual(lastLevels)) return;
 
             using var bitmap = new Bitmap(32, 32);
             using (Graphics g = Graphics.FromImage(bitmap))
@@ -101,7 +99,8 @@ internal sealed class ResourceMonitorForm : IDisposable
     {
         Stop();
         timer.Dispose();
-        sampler.Dispose();
+        sampler?.Dispose();
+        sampler = null;
         currentMetricsIcon?.Dispose();
     }
 }
