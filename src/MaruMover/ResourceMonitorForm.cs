@@ -1,185 +1,108 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
+using System.Drawing.Drawing2D;
 
 namespace MaruMover;
 
-internal sealed class ResourceMonitorForm : Form
+internal sealed class ResourceMonitorForm : IDisposable
 {
-    private readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
-    private readonly ResourceGauge gauge = new();
+    private readonly System.Windows.Forms.Timer timer = new() { Interval = 2000 };
     private readonly ResourceSampler sampler = new();
-    public event Action<Icon, string>? TrayMetricsUpdated;
     private Icon? currentMetricsIcon;
-    private bool suppressing;
-    private bool monitorEnabled;
+    private int[] lastLevels = new int[5];
+    private bool hasLastLevels;
+    private bool enabled;
 
-    public ResourceMonitorForm()
+    public event Action<Icon, string>? TrayMetricsUpdated;
+
+    public void Start()
     {
-        FormBorderStyle = FormBorderStyle.None;
-        ShowInTaskbar = false;
-        TopMost = true;
-        StartPosition = FormStartPosition.Manual;
-        Size = new Size(178, 178);
-        BackColor = Color.FromArgb(24, 25, 30);
-        Opacity = 0.94;
-        Controls.Add(gauge);
-        gauge.Dock = DockStyle.Fill;
-        gauge.DoubleClick += (_, _) => Hide();
-        timer.Tick += (_, _) => RefreshMetrics();
-        Shown += (_, _) => { PositionAtCorner(); timer.Start(); };
-        FormClosing += (_, e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } };
+        if (enabled) return;
+        enabled = true;
+        timer.Tick += OnTick;
+        timer.Start();
+        RefreshMetrics();
     }
 
-    public void SetMonitorVisible(bool visible)
+    public void Stop()
     {
-        monitorEnabled = visible;
-        if (!visible) { suppressing = false; timer.Stop(); }
-        if (visible)
-        {
-            timer.Start();
-            if (!Visible) ShowGauge();
-            PositionAtCorner();
-            RefreshMetrics();
-        }
-        else Hide();
+        if (!enabled) return;
+        enabled = false;
+        timer.Stop();
+        timer.Tick -= OnTick;
+        hasLastLevels = false;
     }
 
-    private void ShowGauge() { if (!monitorEnabled) SetMonitorVisible(true); Show(); WindowState = FormWindowState.Normal; PositionAtCorner(); Activate(); }
-
-    private void PositionAtCorner()
-    {
-        var area = Screen.PrimaryScreen?.WorkingArea ?? Screen.GetWorkingArea(this);
-        Location = new Point(area.Right - Width - 18, area.Bottom - Height - 18);
-    }
+    private void OnTick(object? sender, EventArgs e) => RefreshMetrics();
 
     private void RefreshMetrics()
     {
-        if (!monitorEnabled) return;
+        if (!enabled) return;
         try
         {
-            bool fullScreen = IsAnotherAppFullscreen();
-            if (fullScreen)
+            double[] values = sampler.Sample();
+            int[] levels = values.Select(v => (int)Math.Clamp(Math.Round(v), 0, 100)).ToArray();
+            string tooltip = $"CPU {levels[0]}% | MEM {levels[1]}% | GPU {levels[2]}% | DISK {levels[3]}% | NET {levels[4]}%";
+
+            if (hasLastLevels && levels.SequenceEqual(lastLevels))
             {
-                suppressing = true;
-                Hide();
+                TrayMetricsUpdated?.Invoke((Icon)currentMetricsIcon!.Clone(), tooltip);
                 return;
             }
-            if (suppressing)
-            {
-                suppressing = false;
-                Show();
-                PositionAtCorner();
-            }
-            gauge.Values = sampler.Sample();
-            gauge.Invalidate();
-            UpdateTrayIcon(gauge.Values);
-        }
-        catch (Exception ex) { CrashLogger.Write("Resource monitor sampling", ex); }
-    }
 
-    private void UpdateTrayIcon(double[] values)
-    {
-        try
-        {
-            string tip = $"CPU {values[0]:0}% | MEM {values[1]:0}% | GPU {values[2]:0}% | DISK {values[3]:0}% | NET {values[4]:0}%";
             using var bitmap = new Bitmap(32, 32);
-            using (var g = Graphics.FromImage(bitmap))
+            using (Graphics g = Graphics.FromImage(bitmap))
             {
-                g.Clear(Color.FromArgb(28, 30, 36));
-                using var font = new Font("Segoe UI", 7, FontStyle.Bold);
-                using var brush = new SolidBrush(Color.White);
-                g.DrawString("CPU", font, brush, 1, 1);
-                using var bar = new SolidBrush(Color.DodgerBlue);
-                g.FillRectangle(bar, 2, 13, (int)(28 * Math.Clamp(values[0], 0, 100) / 100), 5);
-                using var mem = new SolidBrush(Color.MediumPurple);
-                g.FillRectangle(mem, 2, 21, (int)(28 * Math.Clamp(values[1], 0, 100) / 100), 5);
+                g.SmoothingMode = SmoothingMode.None;
+                g.Clear(Color.FromArgb(27, 30, 38));
+                Color[] colors =
+                {
+                    Color.FromArgb(55, 145, 255),  // CPU
+                    Color.FromArgb(174, 105, 255), // Memory
+                    Color.FromArgb(65, 200, 125),  // GPU
+                    Color.FromArgb(255, 155, 65),  // Disk
+                    Color.FromArgb(45, 205, 210)   // Network
+                };
+
+                const int left = 3, width = 26, top = 4, barHeight = 4, gap = 2;
+                for (int i = 0; i < 5; i++)
+                {
+                    int y = top + i * (barHeight + gap);
+                    using var track = new SolidBrush(Color.FromArgb(58, 64, 76));
+                    g.FillRectangle(track, left, y, width, barHeight);
+                    int fillWidth = (int)Math.Round(width * levels[i] / 100d);
+                    if (fillWidth > 0)
+                    {
+                        using var fill = new SolidBrush(colors[i]);
+                        g.FillRectangle(fill, left, y, fillWidth, barHeight);
+                    }
+                }
             }
+
             IntPtr hIcon = bitmap.GetHicon();
-            using var icon = Icon.FromHandle(hIcon);
-            var replacement = (Icon)icon.Clone();
-            currentMetricsIcon?.Dispose();
-            currentMetricsIcon = replacement;
-            TrayMetricsUpdated?.Invoke((Icon)replacement.Clone(), tip);
-            DestroyIcon(hIcon);
-        }
-        catch (Exception ex) { CrashLogger.Write("Resource tray icon", ex); }
-    }
-
-    private static bool IsAnotherAppFullscreen()
-    {
-        IntPtr hwnd = GetForegroundWindow();
-        if (hwnd == IntPtr.Zero) return false;
-        GetWindowThreadProcessId(hwnd, out uint pid);
-        if (pid == (uint)Environment.ProcessId) return false;
-        if (!GetWindowRect(hwnd, out RECT rect)) return false;
-        var window = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
-        foreach (var screen in Screen.AllScreens)
-        {
-            var bounds = screen.Bounds;
-            if (window.Width >= bounds.Width - 2 && window.Height >= bounds.Height - 2 &&
-                Math.Abs(window.Left - bounds.Left) <= 2 && Math.Abs(window.Top - bounds.Top) <= 2)
-                return true;
-        }
-        return false;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RECT { public int Left, Top, Right, Bottom; }
-    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr hIcon);
-    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing) { timer.Stop(); timer.Dispose(); sampler.Dispose(); currentMetricsIcon?.Dispose(); }
-        base.Dispose(disposing);
-    }
-}
-
-internal sealed class ResourceGauge : Control
-{
-    public double[] Values { get; set; } = new double[5];
-    private static readonly string[] Names = { "CPU", "MEM", "GPU", "DISK", "NET" };
-    private static readonly Color[] Colors =
-    {
-        Color.DodgerBlue, Color.MediumPurple, Color.LimeGreen, Color.OrangeRed,
-        SystemInformation.HighContrast ? Color.Black : Color.White
-    };
-
-    public ResourceGauge()
-    {
-        DoubleBuffered = true;
-        BackColor = Color.FromArgb(24, 25, 30);
-        ForeColor = Color.White;
-        SetStyle(ControlStyles.ResizeRedraw, true);
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        base.OnPaint(e);
-        e.Graphics.Clear(BackColor);
-        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        int pad = 9, gap = 5;
-        int rowHeight = Math.Max(18, (Height - pad * 2 - gap * 4) / 5);
-        for (int i = 0; i < 5; i++)
-        {
-            int y = pad + i * (rowHeight + gap);
-            var rect = new Rectangle(pad, y, Width - pad * 2, rowHeight);
-            using var bg = new SolidBrush(Color.FromArgb(48, 52, 62));
-            e.Graphics.FillRectangle(bg, rect);
-            double value = Math.Clamp(Values.Length > i ? Values[i] : 0, 0, 100);
-            int fillWidth = (int)Math.Round(rect.Width * value / 100.0);
-            if (fillWidth > 0)
+            try
             {
-                using var fill = new SolidBrush(Colors[i]);
-                e.Graphics.FillRectangle(fill, new Rectangle(rect.X, rect.Y, fillWidth, rect.Height));
+                using Icon nativeIcon = Icon.FromHandle(hIcon);
+                var replacement = (Icon)nativeIcon.Clone();
+                currentMetricsIcon?.Dispose();
+                currentMetricsIcon = replacement;
+                lastLevels = levels;
+                hasLastLevels = true;
+                TrayMetricsUpdated?.Invoke((Icon)replacement.Clone(), tooltip);
             }
-            string label = $"{Names[i]}  {value,3:0}%";
-            using var font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
-            using var brush = new SolidBrush(i == 4 && Colors[i] == Color.White ? Color.Black : Color.White);
-            e.Graphics.DrawString(label, font, brush, rect.X + 5, rect.Y + Math.Max(0, (rect.Height - font.Height) / 2));
+            finally { DestroyIcon(hIcon); }
         }
+        catch (Exception ex) { CrashLogger.Write("Resource tray metrics", ex); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
+    public void Dispose()
+    {
+        Stop();
+        timer.Dispose();
+        sampler.Dispose();
+        currentMetricsIcon?.Dispose();
     }
 }
 
