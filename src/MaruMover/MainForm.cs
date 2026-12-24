@@ -29,6 +29,8 @@ internal sealed class MainForm : Form
     readonly NotifyIcon trayIcon=new();
     readonly ContextMenuStrip trayMenu=new();
     readonly ResourceMonitorForm resourceMonitor=new();
+    Icon? originalTrayIcon;
+    Icon? metricsTrayIcon;
     ToolStripMenuItem resourceMenuItem=null!;
     ToolStripMenuItem startupMenuItem=null!;
     bool exitRequested;
@@ -73,6 +75,9 @@ internal sealed class MainForm : Form
         trayMenu.Items.Add("終了",null,(_,_)=>ExitApplication());
         trayIcon.Text="まとめるくんと移すくん";
         trayIcon.Icon=Icon ?? SystemIcons.Application;
+        originalTrayIcon=(Icon)trayIcon.Icon.Clone();
+        resourceMonitor.TrayMetricsUpdated+=OnResourceMetricsUpdated;
+        trayMenu.Items.Add("リソースモニターを開く",null,(_,_)=>{resourceMenuItem.Checked=true;ToggleResourceMonitor();});
         trayIcon.ContextMenuStrip=trayMenu;
         trayIcon.Visible=true;
         trayIcon.DoubleClick+=(_,_)=>RestoreFromTray();
@@ -85,7 +90,7 @@ internal sealed class MainForm : Form
                 HideToTray();
             }
         };
-        FormClosed+=(_,_)=>{trayIcon.Visible=false;trayIcon.Dispose();trayMenu.Dispose();resourceMonitor.Dispose();};
+        FormClosed+=(_,_)=>{trayIcon.Visible=false;trayIcon.Dispose();trayMenu.Dispose();resourceMonitor.Dispose();originalTrayIcon?.Dispose();metricsTrayIcon?.Dispose();};
         Shown+=(_,_) =>
         {
             if(LoadResourceMonitorPreference()) resourceMonitor.SetMonitorVisible(true);
@@ -126,11 +131,18 @@ internal sealed class MainForm : Form
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd,int command);
 
+    void OnResourceMetricsUpdated(Icon icon,string tooltip)
+    {
+        var old=metricsTrayIcon;metricsTrayIcon=icon;trayIcon.Icon=icon;
+        trayIcon.Text=tooltip.Length>63?tooltip[..63]:tooltip;old?.Dispose();
+    }
+
     void ToggleResourceMonitor()
     {
         bool enabled=resourceMenuItem.Checked;
         SaveResourceMonitorPreference(enabled);
         resourceMonitor.SetMonitorVisible(enabled);
+        if(!enabled){var old=metricsTrayIcon;metricsTrayIcon=null;trayIcon.Icon=originalTrayIcon is null?SystemIcons.Application:(Icon)originalTrayIcon.Clone();trayIcon.Text="まとめるくんと移すくん";old?.Dispose();}
     }
 
     string ResourcePreferenceFile=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MaruMover","resource-monitor.txt");
@@ -203,7 +215,8 @@ internal sealed class MainForm : Form
             Directory.CreateDirectory(Path.GetDirectoryName(AppIconFile)!);
             File.Copy(d.FileName,AppIconFile,true);
             Icon=(Icon)icon.Clone();
-            trayIcon.Icon=(Icon)icon.Clone();
+            originalTrayIcon?.Dispose();originalTrayIcon=(Icon)icon.Clone();
+            if(metricsTrayIcon is null)trayIcon.Icon=(Icon)icon.Clone();
             status.Text="ウィンドウとタスクバーのアイコンを変更しました。";
         }
         catch(Exception ex){MessageBox.Show(ex.Message,"アイコン設定");}
@@ -266,16 +279,33 @@ internal sealed class MainForm : Form
         flow.Controls.Add(recursive);var ops=new FlowLayoutPanel{AutoSize=true};ops.Controls.Add(move);ops.Controls.Add(copy);flow.Controls.Add(ops);flow.Controls.Add(new Label{Text="結合時の区切り",AutoSize=true});flow.Controls.Add(dirHeading);flow.Controls.Add(contentHeading);
         flow.Controls.Add(new Label{Text="移動元と移動先が同じ場合は自動まとめモード（サブフォルダー・(1)等を検索）",AutoSize=true});box.Controls.Add(flow);grid.Controls.Add(box,0,3);grid.SetColumnSpan(box,3);
         grid.Controls.Add(log,0,4);grid.SetColumnSpan(log,3);grid.Controls.Add(status,0,5);grid.SetColumnSpan(status,3);
-        var buttons=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false};
+        var buttons=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Padding=new Padding(0,2,0,0)};
+        ConfigureActionButton(run,"▶","実行",Color.FromArgb(35,112,210),Color.White);
+        ConfigureActionButton(utilities,"▦","便利ツール",Color.FromArgb(238,243,250),Color.FromArgb(38,55,78));
+        ConfigureActionButton(preview,"◉","プレビュー",Color.FromArgb(238,243,250),Color.FromArgb(38,55,78));
+        ConfigureActionButton(swapPaths,"⇄","入れ替え",Color.FromArgb(238,243,250),Color.FromArgb(38,55,78));
+        ConfigureActionButton(undo,"↶","元に戻す",Color.FromArgb(238,243,250),Color.FromArgb(38,55,78));
+        language.Margin=new Padding(8,5,8,0);
         foreach(var c in Localization.GetLanguages()) language.Items.Add(new LanguageOption(c.Name,c.NativeName));
         var preferred=language.Items.Cast<LanguageOption>().FirstOrDefault(x=>x.Name.StartsWith(Localization.CurrentLanguage,StringComparison.OrdinalIgnoreCase));
         if(preferred is not null)language.SelectedItem=preferred;
         buttons.Controls.Add(run);buttons.Controls.Add(utilities);buttons.Controls.Add(preview);buttons.Controls.Add(swapPaths);buttons.Controls.Add(undo);buttons.Controls.Add(language);
         grid.Controls.Add(buttons,0,6);grid.SetColumnSpan(buttons,3);Controls.Add(grid);menuBar.BringToFront();
-        foreach(var b in new[]{run,utilities,preview,swapPaths,undo}){b.FlatStyle=FlatStyle.Flat;b.BackColor=Color.White;b.Padding=new Padding(8,4,8,4);b.FlatAppearance.BorderColor=Color.FromArgb(210,218,228);}
-        run.BackColor=Color.FromArgb(35,112,210);run.ForeColor=Color.White;run.FlatAppearance.BorderColor=run.BackColor;
+        optionsBox.Padding=new Padding(10);
         log.BackColor=Color.White;log.BorderStyle=BorderStyle.FixedSingle;
     }
+    static void ConfigureActionButton(Button button,string glyph,string label,Color back,Color fore)
+    {
+        button.Text=$"{glyph}   {label}";
+        button.Font=new Font("Segoe UI",9.5f,FontStyle.Bold);
+        button.FlatStyle=FlatStyle.Flat;button.FlatAppearance.BorderSize=0;
+        button.FlatAppearance.MouseOverBackColor=ControlPaint.Light(back,0.12f);
+        button.FlatAppearance.MouseDownBackColor=ControlPaint.Dark(back,0.08f);
+        button.BackColor=back;button.ForeColor=fore;
+        button.Padding=new Padding(12,7,12,7);button.Margin=new Padding(5,3,5,3);
+        button.Height=36;button.Cursor=Cursors.Hand;
+    }
+
     void AddPath(TableLayoutPanel grid,int row,string title,TextBox box)
     {
         var caption=title=="移動元"?sourceLabel:destinationLabel;caption.Text=title;grid.Controls.Add(caption,0,row);box.Dock=DockStyle.Fill;grid.Controls.Add(box,1,row);
