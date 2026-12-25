@@ -11,7 +11,7 @@ on:
       version:
         description: "Release version"
         required: true
-        default: "1.0.4"
+        default: "1.0.5"
         type: string
 
 permissions:
@@ -52,7 +52,7 @@ jobs:
           } elseif ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") {
             $version = "${{ inputs.version }}"
           } else {
-            $version = "1.0.4"
+            $version = "1.0.5"
           }
           "APP_VERSION=$version" >> $env:GITHUB_ENV
       - name: Download Japanese and English OCR models
@@ -63,7 +63,7 @@ jobs:
           Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/refs/heads/main/jpn.traineddata" -OutFile "$dir/jpn.traineddata"
           Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/refs/heads/main/eng.traineddata" -OutFile "$dir/eng.traineddata"
       - name: Publish self-contained Windows application
-        run: dotnet publish src/MaruMover/MaruMover.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=${{ env.APP_VERSION }}
+        run: dotnet publish src/MaruMover/MaruMover.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:Version=${{ env.APP_VERSION }}
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --yes --no-progress
