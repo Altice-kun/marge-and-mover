@@ -1,6 +1,6 @@
 #define MyAppName "まとめるくんと移すくん"
 #ifndef AppVersion
-  #define AppVersion "1.0.5"
+  #define AppVersion "1.0.51"
 #endif
 #define MyAppExeName "MaruMover.exe"
 
