@@ -10,7 +10,42 @@ internal sealed class Updater
 {
     private const string ReleasesApi = "https://api.github.com/repos/Altice-kun/marge-and-mover/releases?per_page=30";
     private const string AssetName = "MaruMover-win-x64.zip";
-    private static readonly HttpClient Client = new();
+    private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromMinutes(10) };
+    private const int MaxAttempts = 4;
+
+    private static async Task<HttpResponseMessage> GetWithRetryAsync(string url, HttpCompletionOption completion, CancellationToken token)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                var response = await Client.GetAsync(url, completion, token);
+                int code = (int)response.StatusCode;
+                bool transient = code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504;
+                if (!transient || attempt >= MaxAttempts)
+                {
+                    if (code == 504)
+                    {
+                        response.Dispose();
+                        throw new HttpRequestException("アップデートサーバーが応答を返すまでに時間がかかりすぎました（HTTP 504）。少し時間をおいて再試行してください。", null, HttpStatusCode.GatewayTimeout);
+                    }
+                    return response;
+                }
+                TimeSpan delay = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(Math.Min(2 << (attempt - 1), 16));
+                response.Dispose();
+                await Task.Delay(delay, token);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && attempt < MaxAttempts)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(Math.Min(2 << (attempt - 1), 16)), token);
+            }
+            catch (HttpRequestException) when (attempt < MaxAttempts)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(Math.Min(2 << (attempt - 1), 16)), token);
+            }
+        }
+    }
 
     public string LastCheckMessage { get; private set; } = "アップデートを確認していません。";
 
@@ -25,7 +60,7 @@ internal sealed class Updater
         LastCheckMessage = "アップデートを確認中...";
         status?.Report(LastCheckMessage);
 
-        using var response = await Client.GetAsync(ReleasesApi, HttpCompletionOption.ResponseHeadersRead, token);
+        using var response = await GetWithRetryAsync(ReleasesApi, HttpCompletionOption.ResponseHeadersRead, token);
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
             LastCheckMessage = "公開済みのアップデートはまだありません。GitHub Releasesでリリースを公開してください。";
@@ -36,7 +71,8 @@ internal sealed class Updater
         if (response.StatusCode == HttpStatusCode.Forbidden && response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining) && remaining.FirstOrDefault() == "0")
             throw new HttpRequestException("GitHub APIの確認回数上限に達しました。時間をおいて再試行してください。");
 
-        response.EnsureSuccessStatusCode();
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException($"アップデート情報の取得に失敗しました（HTTP {(int)response.StatusCode} {response.ReasonPhrase}）。時間をおいて再試行してください。", null, response.StatusCode);
         await using var stream = await response.Content.ReadAsStreamAsync(token);
         using var json = await JsonDocument.ParseAsync(stream, cancellationToken: token);
         var releases = json.RootElement;
@@ -104,8 +140,9 @@ internal sealed class Updater
             throw new InvalidDataException("アップデートのダウンロードURLが不正です。");
 
         status?.Report($"バージョン {latest} をダウンロード中...");
-        using var download = await Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token);
-        download.EnsureSuccessStatusCode();
+        using var download = await GetWithRetryAsync(uri.ToString(), HttpCompletionOption.ResponseHeadersRead, token);
+        if (!download.IsSuccessStatusCode)
+            throw new HttpRequestException($"アップデートファイルの取得に失敗しました（HTTP {(int)download.StatusCode} {download.ReasonPhrase}）。時間をおいて再試行してください。", null, download.StatusCode);
 
         string zip = Path.Combine(Path.GetTempPath(), $"marumover-{Guid.NewGuid():N}.zip");
         await using (var output = new FileStream(zip, FileMode.CreateNew, FileAccess.Write, FileShare.None))
