@@ -46,9 +46,15 @@ internal sealed class Updater
         var candidates = releases.EnumerateArray()
             .Where(x => x.TryGetProperty("draft", out var draft) && !draft.GetBoolean())
             .Where(x => x.TryGetProperty("tag_name", out var tagElement) && !string.IsNullOrWhiteSpace(tagElement.GetString()))
-            .Select(x => new { Release = x, Tag = x.GetProperty("tag_name").GetString()! })
-            .Where(x => Version.TryParse(x.Tag.TrimStart('v', 'V'), out _))
-            .OrderByDescending(x => Version.Parse(x.Tag.TrimStart('v', 'V')))
+            .Select(x => new
+            {
+                Release = x,
+                Tag = x.GetProperty("tag_name").GetString()!,
+                HasVersion = Version.TryParse(x.GetProperty("tag_name").GetString()!.TrimStart('v', 'V'), out _),
+                Version = Version.TryParse(x.GetProperty("tag_name").GetString()!.TrimStart('v', 'V'), out var parsedVersion) ? parsedVersion : null
+            })
+            .Where(x => x.HasVersion && x.Version is not null)
+            .OrderByDescending(x => x.Version)
             .ToArray();
 
         if (candidates.Length == 0)
@@ -58,25 +64,41 @@ internal sealed class Updater
             return null;
         }
 
-        var root = candidates[0].Release;
-        string tag = root.GetProperty("tag_name").GetString() ?? "";
-        if (!Version.TryParse(tag.TrimStart('v', 'V'), out var latest))
-            throw new InvalidDataException("Releaseのバージョンが不正です。");
-
         var current = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 0);
-        if (latest <= current)
+        var selected = candidates
+            .Where(x => x.Version! > current)
+            .Select(x => new
+            {
+                x.Release, x.Tag, Version = x.Version!,
+                Assets = x.Release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array
+                    ? assets.EnumerateArray().ToArray()
+                    : Array.Empty<JsonElement>()
+            })
+            .Select(x => new
+            {
+                x.Release, x.Tag, x.Version, x.Assets,
+                Asset = x.Assets.FirstOrDefault(a =>
+                    a.TryGetProperty("name", out var name) &&
+                    string.Equals(name.GetString(), AssetName, StringComparison.OrdinalIgnoreCase))
+            })
+            .FirstOrDefault(x => x.Asset.ValueKind != JsonValueKind.Undefined);
+
+        if (selected is null)
         {
-            LastCheckMessage = $"最新バージョンです（{current}）。";
-            status?.Report(LastCheckMessage);
-            return null;
+            var newest = candidates.First();
+            string available = newest.Release.TryGetProperty("assets", out var newestAssets) && newestAssets.ValueKind == JsonValueKind.Array
+                ? string.Join(", ", newestAssets.EnumerateArray().Select(a => a.TryGetProperty("name", out var n) ? n.GetString() : null).Where(n => !string.IsNullOrWhiteSpace(n)))
+                : "(アセット情報なし)";
+            throw new FileNotFoundException(
+                $"最新リリース {newest.Tag} から {AssetName} を確認できませんでした。GitHub APIが返したアセット: {available}");
         }
 
-        var asset = root.GetProperty("assets").EnumerateArray()
-            .FirstOrDefault(x => x.GetProperty("name").GetString() == AssetName);
-        if (asset.ValueKind == JsonValueKind.Undefined)
-            throw new FileNotFoundException($"Releaseに {AssetName} がありません。");
-
-        string? downloadUrl = asset.GetProperty("browser_download_url").GetString();
+        string tag = selected.Tag;
+        Version latest = selected.Version;
+        JsonElement asset = selected.Asset;
+        string? downloadUrl = asset.TryGetProperty("browser_download_url", out var downloadElement)
+            ? downloadElement.GetString()
+            : null;
         if (!Uri.TryCreate(downloadUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
             !string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("アップデートのダウンロードURLが不正です。");
