@@ -13,7 +13,9 @@ internal sealed class UtilityToolsForm : Form
 {
     private MMDevice? audioDevice;
     private readonly FlowLayoutPanel volumePanel = new() { Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-    private readonly TextBox ocrText = new() { Multiline = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both };
+    private readonly TextBox ocrText = new() { Multiline = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both, Font = new Font("Consolas", 10F), WordWrap = false };
+    private readonly Button ocrRunButton = new() { Text = "範囲を選択してOCR", AutoSize = true, Padding = new Padding(12, 7, 12, 7) };
+    private readonly Label ocrStatus = new() { AutoSize = true, Text = "範囲を選択すると日本語・英語を認識します。", Padding = new Padding(4, 8, 4, 4) };
     private readonly Label pickedColor = new() { AutoSize = true, Padding = new Padding(8), Text = "画面上をクリックして色を取得" };
     private readonly ListView windowList = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false };
     private readonly TextBox networkOutput = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both };
@@ -27,9 +29,11 @@ internal sealed class UtilityToolsForm : Form
     public UtilityToolsForm()
     {
         Text = "まとめるくんと移すくん - 設定・ツール";
-        Width = 900; Height = 720; MinimumSize = new Size(740, 580);
+        Width = 1000; Height = 760; MinimumSize = new Size(680, 500);
         StartPosition = FormStartPosition.CenterParent;
+        AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9F);
+        BackColor = Color.FromArgb(246, 248, 251);
         BuildUi();
         sleepTimer.Tick += (_, _) => UpdateSleepTimer();
         FormClosing += (_, _) => { sleepTimer.Stop(); SetSleepInhibition(false); };
@@ -52,7 +56,7 @@ internal sealed class UtilityToolsForm : Form
         Controls.Add(tabs);
     }
 
-    private static TabPage Page(string title) => new(title) { Padding = new Padding(12) };
+    private static TabPage Page(string title) => new(title) { Padding = new Padding(12), AutoScroll = true, BackColor = Color.FromArgb(249, 250, 252) };
     private static FlowLayoutPanel Flow() => new() { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(4) };
     private static Button Btn(string text, Action action)
     {
@@ -232,35 +236,62 @@ internal sealed class UtilityToolsForm : Form
     private TabPage BuildOcrTab()
     {
         var p = Page("範囲選択OCR");
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var f = Flow();
-        f.Controls.Add(Btn("ドラッグして範囲を選択・OCR", async () => await CaptureAndRecognizeAsync()));
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(4) };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var f = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Padding = new Padding(2) };
+        ocrRunButton.Click += async (_, _) => await CaptureAndRecognizeAsync();
+        f.Controls.Add(ocrRunButton);
         f.Controls.Add(Btn("結果をコピー", () => { if (ocrText.Text.Length > 0) Clipboard.SetText(ocrText.Text); }));
-        layout.Controls.Add(f, 0, 0); layout.Controls.Add(ocrText, 0, 1); p.Controls.Add(layout); return p;
+        f.Controls.Add(Btn("結果を消去", () => ocrText.Clear()));
+        layout.Controls.Add(f, 0, 0);
+        layout.Controls.Add(ocrStatus, 0, 1);
+        layout.Controls.Add(ocrText, 0, 2);
+        p.Controls.Add(layout);
+        return p;
     }
     private async Task CaptureAndRecognizeAsync()
     {
         using var overlay = new ScreenSelectionOverlay(true);
         if (overlay.ShowDialog(this) != DialogResult.OK || overlay.SelectedRectangle is not Rectangle rect) return;
+        ocrRunButton.Enabled = false;
+        ocrStatus.Text = "画像を取得しています...";
         try
         {
-            using var bitmap = new Bitmap(rect.Width, rect.Height, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(bitmap)) g.CopyFromScreen(rect.Location, Point.Empty, rect.Size);
-            string tessdata = Path.Combine(AppContext.BaseDirectory, "tessdata");
-            if (!File.Exists(Path.Combine(tessdata, "jpn.traineddata")) || !File.Exists(Path.Combine(tessdata, "eng.traineddata")))
+            byte[] imageData;
+            using (var bitmap = new Bitmap(rect.Width, rect.Height, PixelFormat.Format32bppArgb))
             {
-                ocrText.Text = "OCR言語データが見つかりません。アプリを再インストールするか、tessdataフォルダーを確認してください。";
-                return;
+                using (var g = Graphics.FromImage(bitmap)) g.CopyFromScreen(rect.Location, Point.Empty, rect.Size);
+                using var encoded = new MemoryStream();
+                bitmap.Save(encoded, DrawingImageFormat.Png);
+                imageData = encoded.ToArray();
             }
-            using var engine = new TesseractEngine(tessdata, "jpn+eng", EngineMode.Default);
-            using var encoded = new MemoryStream();
-            bitmap.Save(encoded, DrawingImageFormat.Png);
-            using var pix = Pix.LoadFromMemory(encoded.ToArray());
-            using var page = engine.Process(pix);
-            ocrText.Text = page.GetText();
+
+            string tessdata = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "tessdata"));
+            string japaneseData = Path.Combine(tessdata, "jpn.traineddata");
+            string englishData = Path.Combine(tessdata, "eng.traineddata");
+            if (!File.Exists(japaneseData) || !File.Exists(englishData))
+                throw new FileNotFoundException($"OCR言語データが見つかりません。必要なファイル: {japaneseData} / {englishData}");
+
+            ocrStatus.Text = "日本語・英語を認識しています...";
+            string recognized = await Task.Run(() =>
+            {
+                using var engine = new TesseractEngine(tessdata, "jpn+eng", EngineMode.Default);
+                using var pix = Pix.LoadFromMemory(imageData);
+                using var ocrPage = engine.Process(pix);
+                return ocrPage.GetText();
+            });
+            ocrText.Text = recognized;
+            ocrStatus.Text = string.IsNullOrWhiteSpace(recognized) ? "文字を認識できませんでした。範囲を広げるか、画像を鮮明にしてください。" : "OCRが完了しました。";
         }
-        catch (Exception ex) { ocrText.Text = "OCRに失敗しました。\r\n" + ex; }
+        catch (Exception ex)
+        {
+            ocrStatus.Text = "OCRに失敗しました。詳細は下のログを確認してください。";
+            ocrText.Text = $"OCRに失敗しました。{Environment.NewLine}{ex.GetType().FullName}: {ex.Message}{Environment.NewLine}{Environment.NewLine}{ex}";
+        }
+        finally { ocrRunButton.Enabled = true; }
     }
 
     private TabPage BuildTopTab()
