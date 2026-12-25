@@ -37,7 +37,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text=Localization.Get("app.title"); AutoScaleMode=AutoScaleMode.Dpi; Width=900; Height=700; MinimumSize=new Size(720,580); StartPosition=FormStartPosition.CenterScreen;
+        Text=Localization.Get("app.title"); AutoScaleMode=AutoScaleMode.Dpi; Width=1000; Height=760; MinimumSize=new Size(680,500); StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",9F); BackColor=Color.FromArgb(246,248,251);
         LoadHistory();
         LoadAppIcon();
@@ -271,7 +271,7 @@ internal sealed class MainForm : Form
         buttons.Controls.Add(run);buttons.Controls.Add(utilities);buttons.Controls.Add(preview);buttons.Controls.Add(swapPaths);buttons.Controls.Add(undo);buttons.Controls.Add(language);
         grid.Controls.Add(buttons,0,6);grid.SetColumnSpan(buttons,3);Controls.Add(grid);menuBar.BringToFront();
         optionsBox.Padding=new Padding(10);
-        log.BackColor=Color.White;log.BorderStyle=BorderStyle.FixedSingle;
+        log.BackColor=Color.White;log.BorderStyle=BorderStyle.FixedSingle;log.Font=new Font("Consolas",9F);log.Margin=new Padding(0,8,0,8);status.Margin=new Padding(2,6,2,6);
     }
     static void ConfigureActionButton(Button button,string glyph,string label,Color back,Color fore)
     {
