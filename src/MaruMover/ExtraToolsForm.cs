@@ -11,9 +11,11 @@ internal sealed class ExtraToolsForm : Form
     public ExtraToolsForm()
     {
         Text = "まとめるくんと移すくん - 追加の便利機能10選";
-        Width = 900; Height = 700; MinimumSize = new Size(720, 520);
+        Width = 1000; Height = 760; MinimumSize = new Size(680, 500);
         StartPosition = FormStartPosition.CenterParent;
+        AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9F);
+        BackColor = Color.FromArgb(246, 248, 251);
         tabs.TabPages.Add(HashTab());
         tabs.TabPages.Add(RenameTab());
         tabs.TabPages.Add(DuplicateTab());
@@ -27,7 +29,7 @@ internal sealed class ExtraToolsForm : Form
         Controls.Add(tabs);
     }
 
-    private static TabPage Page(string title) => new(title) { Padding = new Padding(12) };
+    private static TabPage Page(string title) => new(title) { Padding = new Padding(12), AutoScroll = true, BackColor = Color.FromArgb(249, 250, 252) };
     private static FlowLayoutPanel Flow() => new() { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(4) };
     public void AppendTabsTo(TabControl target)
     {
