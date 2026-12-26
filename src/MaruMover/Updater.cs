@@ -63,7 +63,7 @@ internal sealed class Updater
 
                 await using (var output = new FileStream(zip, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
                 {
-                    await response.Content.CopyToAsync(output, 81920, token);
+                    await response.Content.CopyToAsync(output, token);
                     await output.FlushAsync(token);
                 }
 
