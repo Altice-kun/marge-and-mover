@@ -43,7 +43,14 @@ internal sealed class UtilityToolsForm : Form
 
     private void BuildUi()
     {
-        var tabs = new TabControl { Dock = DockStyle.Fill };
+        var tabs = new TabControl
+        {
+            Dock = DockStyle.Fill,
+            Appearance = TabAppearance.FlatButtons,
+            SizeMode = TabSizeMode.Fixed,
+            ItemSize = new Size(1, 1),
+            Padding = new Point(0, 0)
+        };
         tabs.TabPages.Add(BuildDownloadsTab());
         tabs.TabPages.Add(BuildImageTab());
         tabs.TabPages.Add(BuildColorTab());
@@ -53,7 +60,56 @@ internal sealed class UtilityToolsForm : Form
         tabs.TabPages.Add(BuildVolumeTab());
         tabs.TabPages.Add(BuildNetworkTab());
         using (var extra = new ExtraToolsForm()) extra.AppendTabsTo(tabs);
-        Controls.Add(tabs);
+
+        var selector = new ComboBox
+        {
+            Dock = DockStyle.Fill,
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            IntegralHeight = false,
+            DropDownHeight = 420,
+            Font = new Font("Segoe UI", 10F),
+            Margin = new Padding(8, 2, 8, 2)
+        };
+        foreach (TabPage page in tabs.TabPages)
+            selector.Items.Add(page.Text);
+        selector.SelectedIndexChanged += (_, _) =>
+        {
+            if (selector.SelectedIndex >= 0 && selector.SelectedIndex < tabs.TabPages.Count)
+                tabs.SelectedIndex = selector.SelectedIndex;
+        };
+        tabs.SelectedIndexChanged += (_, _) =>
+        {
+            if (selector.SelectedIndex != tabs.SelectedIndex)
+                selector.SelectedIndex = tabs.SelectedIndex;
+        };
+        if (tabs.TabPages.Count > 0)
+            selector.SelectedIndex = 0;
+
+        var selectorPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 58,
+            Padding = new Padding(12, 9, 12, 9),
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.FromArgb(246, 248, 251)
+        };
+        selectorPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116));
+        selectorPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var selectorLabel = new Label
+        {
+            Text = "便利ツール",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
+        };
+        selectorPanel.Controls.Add(selectorLabel, 0, 0);
+        selectorPanel.Controls.Add(selector, 1, 0);
+
+        var layout = new Panel { Dock = DockStyle.Fill };
+        layout.Controls.Add(tabs);
+        layout.Controls.Add(selectorPanel);
+        Controls.Add(layout);
     }
 
     private static TabPage Page(string title) => new(title) { Padding = new Padding(12), AutoScroll = true, BackColor = Color.FromArgb(249, 250, 252) };
