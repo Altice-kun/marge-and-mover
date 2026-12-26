@@ -11,7 +11,7 @@ on:
       version:
         description: "Release version"
         required: true
-        default: "1.0.51"
+        default: "1.0.52"
         type: string
 
 permissions:
@@ -52,7 +52,7 @@ jobs:
           } elseif ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") {
             $version = "${{ inputs.version }}"
           } else {
-            $version = "1.0.51"
+            $version = "1.0.52"
           }
           "APP_VERSION=$version" >> $env:GITHUB_ENV
       - name: Download Japanese and English OCR models
