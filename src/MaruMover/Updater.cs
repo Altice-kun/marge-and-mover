@@ -47,6 +47,61 @@ internal sealed class Updater
         }
     }
 
+    private static async Task<string> DownloadAssetWithRetryAsync(Uri uri, Version version, IProgress<string>? status, CancellationToken token)
+    {
+        Exception? lastError = null;
+        for (int attempt = 1; attempt <= MaxAttempts; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            string zip = Path.Combine(Path.GetTempPath(), $"marumover-{Guid.NewGuid():N}.zip");
+            try
+            {
+                status?.Report($"バージョン {version} をダウンロード中... ({attempt}/{MaxAttempts})");
+                using var response = await GetWithRetryAsync(uri.ToString(), HttpCompletionOption.ResponseHeadersRead, token);
+                if (!response.IsSuccessStatusCode)
+                    throw new HttpRequestException($"アップデートファイルの取得に失敗しました（HTTP {(int)response.StatusCode} {response.ReasonPhrase}）。", null, response.StatusCode);
+
+                await using (var output = new FileStream(zip, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+                {
+                    await response.Content.CopyToAsync(output, 81920, token);
+                    await output.FlushAsync(token);
+                }
+
+                // ZIPとして最後まで読み取れることを確認してから、更新処理へ渡す。
+                using (var archive = ZipFile.OpenRead(zip))
+                {
+                    if (archive.Entries.Count == 0)
+                        throw new InvalidDataException("ダウンロードした更新ZIPにファイルがありません。");
+                }
+                return zip;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                TryDelete(zip);
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException || ex is IOException || ex is InvalidDataException || ex is TaskCanceledException)
+            {
+                lastError = ex;
+                TryDelete(zip);
+                if (attempt == MaxAttempts) break;
+                await Task.Delay(TimeSpan.FromSeconds(Math.Min(2 << (attempt - 1), 16)), token);
+            }
+            catch
+            {
+                TryDelete(zip);
+                throw;
+            }
+        }
+
+        throw new IOException($"更新ファイルのダウンロードに失敗しました。通信が途中で切断された可能性があります。{MaxAttempts}回試行しました。", lastError);
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { }
+    }
+
     public string LastCheckMessage { get; private set; } = "アップデートを確認していません。";
 
     static Updater()
@@ -140,13 +195,7 @@ internal sealed class Updater
             throw new InvalidDataException("アップデートのダウンロードURLが不正です。");
 
         status?.Report($"バージョン {latest} をダウンロード中...");
-        using var download = await GetWithRetryAsync(uri.ToString(), HttpCompletionOption.ResponseHeadersRead, token);
-        if (!download.IsSuccessStatusCode)
-            throw new HttpRequestException($"アップデートファイルの取得に失敗しました（HTTP {(int)download.StatusCode} {download.ReasonPhrase}）。時間をおいて再試行してください。", null, download.StatusCode);
-
-        string zip = Path.Combine(Path.GetTempPath(), $"marumover-{Guid.NewGuid():N}.zip");
-        await using (var output = new FileStream(zip, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            await download.Content.CopyToAsync(output, token);
+        string zip = await DownloadAssetWithRetryAsync(uri, latest, status, token);
 
         LastCheckMessage = $"バージョン {latest} をダウンロードしました。";
         status?.Report(LastCheckMessage);
