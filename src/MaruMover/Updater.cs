@@ -209,12 +209,24 @@ internal sealed class Updater
         string install = AppContext.BaseDirectory;
         string script = Path.Combine(Path.GetTempPath(), $"marumover-update-{Guid.NewGuid():N}.ps1");
         string ps = @"
-param($PidToWait,$Zip,$Install,$Exe)
+param($ProcessIdToWait,$Zip,$Install,$Exe)
 $ErrorActionPreference = 'Stop'
-$stage = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
-$backup = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+$logDir = Join-Path $env:LOCALAPPDATA 'MaruMover'
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+$logFile = Join-Path $logDir 'update.log'
+function Write-Log([string]$Message) {
+  Add-Content -LiteralPath $logFile -Value ('[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] ' + $Message)
+}
+$stage = Join-Path $env:TEMP ('MaruMover-stage-' + [guid]::NewGuid().ToString())
+$backup = Join-Path $env:TEMP ('MaruMover-backup-' + [guid]::NewGuid().ToString())
+$success = $false
 try {
-  Wait-Process -Id $PidToWait -ErrorAction SilentlyContinue
+  Write-Log 'Updater started.'
+  Write-Log ('Install=' + $Install)
+  Write-Log ('Zip=' + $Zip)
+  Wait-Process -Id $ProcessIdToWait -Timeout 60 -ErrorAction SilentlyContinue
+  if (!(Test-Path -LiteralPath $Zip -PathType Leaf)) { throw 'ダウンロードしたZIPファイルが見つかりません。' }
+
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
   try {
@@ -224,45 +236,55 @@ try {
       if (!$target.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)) { throw 'ZIP内に不正なパスがあります。' }
     }
   } finally { $archive.Dispose() }
+
   Expand-Archive -LiteralPath $Zip -DestinationPath $stage -Force
+  $files = @(Get-ChildItem -LiteralPath $stage -File -Recurse)
+  if ($files.Count -eq 0) { throw 'ZIP内に更新ファイルがありません。' }
   New-Item -ItemType Directory -Force -Path $backup | Out-Null
-  $files = Get-ChildItem -LiteralPath $stage -File -Recurse
+  $copied = 0
   foreach ($file in $files) {
     $rel = $file.FullName.Substring($stage.Length).TrimStart([IO.Path]::DirectorySeparatorChar)
     if ($rel -ieq 'appsettings.json') { continue }
     $dest = Join-Path $Install $rel
     $old = Join-Path $backup $rel
     New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
-    if (Test-Path -LiteralPath $dest) {
+    if (Test-Path -LiteralPath $dest -PathType Leaf) {
       New-Item -ItemType Directory -Force -Path (Split-Path $old) | Out-Null
       Copy-Item -LiteralPath $dest -Destination $old -Force
     }
     Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
+    $copied++
   }
-  Remove-Item $stage -Recurse -Force
-  Remove-Item $backup -Recurse -Force
-  Remove-Item $Zip -Force
-  Start-Process -FilePath $Exe
-} catch {
-  if (Test-Path $backup) {
-    Get-ChildItem -LiteralPath $backup -File -Recurse | ForEach-Object {
-      $rel = $_.FullName.Substring($backup.Length).TrimStart([IO.Path]::DirectorySeparatorChar)
-      $dest = Join-Path $Install $rel
-      New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
-      Copy-Item -LiteralPath $_.FullName -Destination $dest -Force
-    }
-  }
-  Add-Type -AssemblyName PresentationFramework
-  [System.Windows.MessageBox]::Show('アップデートに失敗しました: ' + $_.Exception.Message,'まとめるくんと移すくん')
-} finally {
-  Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+  if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) { throw '更新後の実行ファイルが見つかりません。' }
+  Write-Log ('Copied files=' + $copied)
+  Start-Process -FilePath $Exe -WorkingDirectory $Install
+  $success = $true
+  Write-Log 'Update completed and application restarted.'
   Remove-Item $backup -Recurse -Force -ErrorAction SilentlyContinue
   Remove-Item $Zip -Force -ErrorAction SilentlyContinue
-  Remove-Item $PSCommandPath -Force -ErrorAction SilentlyContinue
+} catch {
+  $message = $_.Exception.Message
+  Write-Log ('ERROR: ' + $message)
+  if (Test-Path -LiteralPath $backup) {
+    try {
+      Get-ChildItem -LiteralPath $backup -File -Recurse | ForEach-Object {
+        $rel = $_.FullName.Substring($backup.Length).TrimStart([IO.Path]::DirectorySeparatorChar)
+        $dest = Join-Path $Install $rel
+        New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
+        Copy-Item -LiteralPath $_.FullName -Destination $dest -Force
+      }
+      Write-Log 'Backup restoration attempted.'
+    } catch { Write-Log ('ROLLBACK ERROR: ' + $_.Exception.Message) }
+  }
+  Add-Type -AssemblyName PresentationFramework
+  [System.Windows.MessageBox]::Show(('アップデートに失敗しました。' + [Environment]::NewLine + $message + [Environment]::NewLine + 'ログ: ' + $logFile),'まとめるくんと移すくん')
+} finally {
+  Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+  if ($success) { Remove-Item $PSCommandPath -Force -ErrorAction SilentlyContinue }
 }
-";
+"
         File.WriteAllText(script, ps);
-        string args = $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" -PidToWait {pid} -Zip \"{zip}\" -Install \"{install}\" -Exe \"{exe}\"";
+        string args = $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\" -ProcessIdToWait {pid} -Zip \"{zip}\" -Install \"{install}\" -Exe \"{exe}\"";
         Process.Start(new ProcessStartInfo("powershell.exe", args)
         {
             UseShellExecute = true,
