@@ -249,17 +249,17 @@ internal sealed class MainForm : Form
         helpMenu.DropDownItems.Add("バージョン情報", null, (_, _) => MessageBox.Show($"まとめるくんと移すくん v{Application.ProductVersion}", "バージョン情報"));
         menuBar.Items.AddRange(new ToolStripItem[] { fileMenu, editMenu, toolsMenu, helpMenu });
         menuBar.Dock = DockStyle.Top; MainMenuStrip = menuBar; Controls.Add(menuBar);
-        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(18),ColumnCount=3,RowCount=8,AutoScroll=false};
+        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(18),ColumnCount=3,RowCount=7,AutoScroll=false};
         grid.ColumnStyles.Add(new(SizeType.Absolute,125)); grid.ColumnStyles.Add(new(SizeType.Percent,100)); grid.ColumnStyles.Add(new(SizeType.AutoSize));
         grid.RowStyles.Add(new(SizeType.AutoSize));grid.RowStyles.Add(new(SizeType.AutoSize));grid.RowStyles.Add(new(SizeType.AutoSize));grid.RowStyles.Add(new(SizeType.AutoSize));
         grid.RowStyles.Add(new(SizeType.Percent,100));
-        grid.RowStyles.Add(new(SizeType.Absolute,140));grid.RowStyles.Add(new(SizeType.AutoSize));grid.RowStyles.Add(new(SizeType.AutoSize));
+        grid.RowStyles.Add(new(SizeType.AutoSize));grid.RowStyles.Add(new(SizeType.AutoSize));
         AddPath(grid,0,"移動元",source);AddPath(grid,1,"移動先",destination);
         grid.Controls.Add(extensionLabel,0,2);extensions.Dock=DockStyle.Fill;grid.Controls.Add(extensions,1,2);
         var box=optionsBox;box.AutoSize=true;box.AutoSizeMode=AutoSizeMode.GrowAndShrink;var flow=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlowDirection=FlowDirection.LeftToRight,WrapContents=true,Padding=new Padding(8)};
         flow.Controls.Add(recursive);var ops=new FlowLayoutPanel{AutoSize=true};ops.Controls.Add(move);ops.Controls.Add(copy);flow.Controls.Add(ops);flow.Controls.Add(new Label{Text="結合時の区切り",AutoSize=true});flow.Controls.Add(dirHeading);flow.Controls.Add(contentHeading);
         flow.Controls.Add(new Label{Text="移動元と移動先が同じ場合は自動まとめモード（サブフォルダー・(1)等を検索）",AutoSize=true,MaximumSize=new Size(760,0)});box.Controls.Add(flow);grid.Controls.Add(box,0,3);grid.SetColumnSpan(box,3);
-        log.MinimumSize=new Size(0,120);log.Dock=DockStyle.Fill;grid.Controls.Add(log,0,5);grid.SetColumnSpan(log,3);grid.Controls.Add(status,0,6);grid.SetColumnSpan(status,3);
+        log.MinimumSize=new Size(0,120);log.Dock=DockStyle.Fill;grid.Controls.Add(log,0,4);grid.SetColumnSpan(log,3);grid.Controls.Add(status,0,5);grid.SetColumnSpan(status,3);
         var buttons=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlowDirection=FlowDirection.RightToLeft,WrapContents=true,Padding=new Padding(0,2,0,0)};
         ConfigureActionButton(run,"▶","実行",Color.FromArgb(35,112,210),Color.White);
         ConfigureActionButton(utilities,"▦","便利ツール",Color.FromArgb(238,243,250),Color.FromArgb(38,55,78));
@@ -271,7 +271,7 @@ internal sealed class MainForm : Form
         var preferred=language.Items.Cast<LanguageOption>().FirstOrDefault(x=>x.Name.StartsWith(Localization.CurrentLanguage,StringComparison.OrdinalIgnoreCase));
         if(preferred is not null)language.SelectedItem=preferred;
         buttons.Controls.Add(run);buttons.Controls.Add(utilities);buttons.Controls.Add(preview);buttons.Controls.Add(swapPaths);buttons.Controls.Add(undo);buttons.Controls.Add(language);
-        grid.Controls.Add(buttons,0,7);grid.SetColumnSpan(buttons,3);Controls.Add(grid);menuBar.BringToFront();
+        grid.Controls.Add(buttons,0,6);grid.SetColumnSpan(buttons,3);Controls.Add(grid);menuBar.BringToFront();
         optionsBox.Padding=new Padding(10);
         log.BackColor=Color.White;log.BorderStyle=BorderStyle.FixedSingle;log.Font=new Font("Consolas",9F);log.Margin=new Padding(0,8,0,8);status.Margin=new Padding(2,6,2,6);
     }
