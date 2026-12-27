@@ -282,7 +282,7 @@ try {
   Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
   if ($success) { Remove-Item $PSCommandPath -Force -ErrorAction SilentlyContinue }
 }
-"
+";
         File.WriteAllText(script, ps);
         string args = $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\" -ProcessIdToWait {pid} -Zip \"{zip}\" -Install \"{install}\" -Exe \"{exe}\"";
         Process.Start(new ProcessStartInfo("powershell.exe", args)
